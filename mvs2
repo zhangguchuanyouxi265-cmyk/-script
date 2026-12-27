@@ -1,0 +1,1367 @@
+-- NEON CROSSHAIR (AllPlayersLineESP統合 / 回転速度拡張版)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local GuiService = game:GetService("GuiService")
+local Lighting = game:GetService("Lighting")
+local Stats = game:GetService("Stats")
+local Market = game:GetService("MarketplaceService")
+local player = Players.LocalPlayer
+
+local env = (getgenv and getgenv()) or _G
+if env.NeonCrosshairCleanup then pcall(env.NeonCrosshairCleanup) end
+
+---------------------------------------------------------------- 設定
+local FILE = "neon_crosshair.json"
+local DEFAULT = {
+	on = true, style = 1, color = 1, auraColor = 1, centerWhite = true,
+	size = 11, gap = 6, thick = 2, opacity = 100,
+	spin = false, spinSpeed = 360, pulse = true, react = false, outline = true, dot = true,
+	hideGame = true, centerShot = true, tracer = true,
+	espRainbow = true, espIncludeTeammates = true, espBox = true, espLines = true, espMaxDist = 1500, espShowNames = true, espArrows = false,
+	silentAim = true, silentMaxDist = 600, silentWallCheck = false,
+	teamKill = false,
+	triggerBot = true, triggerDelay = 0.06, triggerShowBtn = true,
+	reloadGuard = true, reloadCooldown = 1.6, burstBeforeReload = 6, autoResumeTB = true,
+	walkSpeedOn = true, walkSpeed = 48, walkVelBoost = true,
+	danceMove = false, danceSpeed = 1.0,
+	selfSpin = false, selfSpinSpeed = 960,
+	killEffect = true, fovBoost = 80, shadowBoost = true,
+	shader = true, shaderStyle = 4,
+	circle = true, circleSize = 180,
+	alertDist = 35,
+	mcSkinSelf = true, mcSkinOthers = false, mcPalette = 1,
+	rainbowWings = true,
+	angelHalo = true,
+	wingFlapSpeed = 4.5,
+	groundRing = true,
+	killBurst = true,
+	uiScalePct = 78,
+}
+local cfg = {}
+for k, v in pairs(DEFAULT) do cfg[k] = v end
+pcall(function()
+	if isfile and isfile(FILE) then
+		for k, v in pairs(HttpService:JSONDecode(readfile(FILE))) do
+			if type(v) == type(DEFAULT[k]) then cfg[k] = v end
+		end
+	end
+end)
+cfg.triggerBot = true
+cfg.triggerShowBtn = true
+cfg.espRainbow = true
+cfg.espIncludeTeammates = true
+cfg.espBox = true
+cfg.espLines = true
+cfg.espShowNames = true
+cfg.espMaxDist = math.clamp(cfg.espMaxDist or 1500, 500, 10000)
+
+local saveToken = 0
+local function save()
+	saveToken += 1
+	local tok = saveToken
+	task.delay(0.6, function()
+		if tok == saveToken then
+			pcall(function() writefile(FILE, HttpService:JSONEncode(cfg)) end)
+		end
+	end)
+end
+
+local STYLES = {"クロス", "X", "T字", "トライ", "サークル", "ダイヤ", "ドット"}
+local COLORS = {
+	{"シアン", Color3.fromRGB(0, 240, 255)},
+	{"ネオン緑", Color3.fromRGB(60, 255, 120)},
+	{"ピンク", Color3.fromRGB(255, 60, 180)},
+	{"赤", Color3.fromRGB(255, 50, 60)},
+	{"金", Color3.fromRGB(255, 205, 60)},
+	{"紫", Color3.fromRGB(170, 100, 255)},
+	{"白", Color3.fromRGB(255, 255, 255)},
+	{"レインボー", nil},
+}
+local MC_PALETTES = {
+	{name = "スティーブ", head = Color3.fromRGB(235, 185, 150), shirt = Color3.fromRGB(0, 170, 175), pants = Color3.fromRGB(45, 55, 140)},
+	{name = "クリーパー", head = Color3.fromRGB(70, 185, 70), shirt = Color3.fromRGB(50, 150, 50), pants = Color3.fromRGB(40, 120, 40)},
+	{name = "エンダー", head = Color3.fromRGB(28, 22, 38), shirt = Color3.fromRGB(20, 16, 30), pants = Color3.fromRGB(16, 12, 24)},
+	{name = "まっちゃ", head = Color3.fromRGB(215, 232, 185), shirt = Color3.fromRGB(115, 168, 92), pants = Color3.fromRGB(68, 102, 58)},
+}
+
+local connections = {}
+local alive = true
+local function connect(signal, fn)
+	local c = signal:Connect(function(...)
+		if not alive then return end
+		pcall(fn, ...)
+	end)
+	table.insert(connections, c)
+	return c
+end
+
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function corner(p, r)
+	return new("UICorner", {CornerRadius = r or UDim.new(0, 8)}, p)
+end
+local function fmtNum(v, stepV)
+	if stepV and stepV < 1 then
+		return string.format("%.1f", v)
+	end
+	return tostring(math.floor(v + 0.5))
+end
+
+---------------------------------------------------------------- 単一GUIルート（旧UI掃除）
+local playerGui = player:WaitForChild("PlayerGui")
+local uiRootParent = (gethui and gethui()) or playerGui
+for _, root in ipairs({playerGui, (gethui and gethui()) or nil}) do
+	if root then
+		for _, name in ipairs({"NeonCrosshair", "MatchaNoirMVS2", "MatchaNoir_NeonFX", "NovaHub", "NeonUI", "NeonRainbowESP", "AllPlayersLineESP"}) do
+			local old = root:FindFirstChild(name)
+			if old then pcall(function() old:Destroy() end) end
+		end
+	end
+end
+
+local gui = new("ScreenGui", {
+	Name = "MatchaNoir_NeonFX",
+	ResetOnSpawn = false,
+	IgnoreGuiInset = true,
+	DisplayOrder = 999999,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, uiRootParent)
+pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
+
+---------------------------------------------------------------- HUD＆クロスヘア（揺れなし）
+local holder = new("Frame", {
+	BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0),
+	Position = UDim2.fromScale(0.5, 0.5), ZIndex = 10,
+}, gui)
+
+local killBanner = new("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.20, 0),
+	Size = UDim2.fromOffset(230, 28), BackgroundColor3 = Color3.fromRGB(12, 14, 22),
+	BackgroundTransparency = 0.18, TextColor3 = Color3.fromRGB(132, 238, 128),
+	TextSize = 12, Font = Enum.Font.GothamBlack, Text = "◆ ELIMINATED ◆", Visible = false, ZIndex = 15,
+}, gui)
+corner(killBanner, UDim.new(1, 0))
+new("UIStroke", {Color = Color3.fromRGB(255, 60, 180), Thickness = 1.5}, killBanner)
+
+local statusBadge = new("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8),
+	Size = UDim2.fromOffset(420, 24), BackgroundColor3 = Color3.fromRGB(12, 14, 22),
+	BackgroundTransparency = 0.18, TextColor3 = Color3.fromRGB(0, 240, 255),
+	TextSize = 11, Font = Enum.Font.GothamBold, Text = "ESP: 0 | SPD: 48 | TB: READY", ZIndex = 15,
+}, gui)
+corner(statusBadge, UDim.new(1, 0))
+local badgeStroke = new("UIStroke", {Color = Color3.fromRGB(0, 240, 255), Thickness = 1.4, Transparency = 0.2}, statusBadge)
+
+local tbBtn = new("TextButton", {
+	Size = UDim2.fromOffset(116, 48), Position = UDim2.new(1, -128, 0.35, 0),
+	BackgroundColor3 = Color3.fromRGB(14, 24, 20), TextColor3 = Color3.fromRGB(132, 238, 128),
+	TextSize = 11, Font = Enum.Font.GothamBlack, Text = "TB: ON\nREADY", AutoButtonColor = false, ZIndex = 20,
+}, gui)
+corner(tbBtn, UDim.new(0, 12))
+local tbStroke = new("UIStroke", {Color = Color3.fromRGB(0, 240, 255), Thickness = 1.8}, tbBtn)
+
+local function makeBar(z)
+	local f = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, ZIndex = z}, holder)
+	corner(f, UDim.new(1, 0))
+	local s = new("UIStroke", {Color = Color3.new(0, 0, 0), Thickness = 1.2, Transparency = 0.25}, f)
+	return {f = f, s = s}
+end
+local lens = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = Color3.new(1, 1, 1),
+	BackgroundTransparency = 0.96, BorderSizePixel = 0, ZIndex = 8,
+}, holder)
+corner(lens, UDim.new(1, 0))
+local lensStroke = new("UIStroke", {Color = Color3.new(1, 1, 1), Thickness = 1.35, Transparency = 0.22}, lens)
+
+local centerCore = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = Color3.new(1, 1, 1),
+	BackgroundTransparency = 0.72, BorderSizePixel = 0, ZIndex = 9,
+}, holder)
+corner(centerCore, UDim.new(1, 0))
+
+local arms = {}; for i = 1, 4 do arms[i] = makeBar(12) end
+local dot = makeBar(13)
+
+local function makeRing(z)
+	local f = new("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, ZIndex = z}, holder)
+	local c = corner(f, UDim.new(1, 0))
+	local s = new("UIStroke", {LineJoinMode = Enum.LineJoinMode.Miter}, f)
+	return {f = f, c = c, s = s}
+end
+local ringShadow, ring = makeRing(10), makeRing(11)
+ringShadow.s.Color = Color3.new(0, 0, 0)
+
+local keys = {}
+for i = 0, 6 do table.insert(keys, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV((i / 6) % 1, 1, 1))) end
+local RAINBOW = ColorSequence.new(keys)
+
+---------------------------------------------------------------- 羽・天使の輪・足元リング
+local auraFolder = new("Folder", {Name = "NeonWingsAndHalo"}, workspace)
+local wingParts = {left = {}, right = {}}
+local haloSegments, groundSegments = {}, {}
+
+local function makeWorldPart(name, size, color, transparency)
+	local p = Instance.new("Part")
+	p.Name = name; p.Size = size; p.Material = Enum.Material.Neon
+	p.Color = color or Color3.new(1, 1, 1); p.Anchored = true
+	p.CanCollide = false; p.CanTouch = false; p.CanQuery = false; p.CastShadow = false
+	p.Transparency = transparency or 0.12; p.Parent = auraFolder
+	return p
+end
+
+local function buildWingsAndHalo()
+	auraFolder:ClearAllChildren()
+	table.clear(wingParts.left); table.clear(wingParts.right)
+	table.clear(haloSegments); table.clear(groundSegments)
+	for sideIdx, side in ipairs({"left", "right"}) do
+		local dir = side == "left" and -1 or 1
+		for i = 1, 6 do
+			local len = 3.2 - (i - 1) * 0.28
+			local part = makeWorldPart("NeonWing_" .. side .. "_" .. i, Vector3.new(0.18, len, 0.72), Color3.fromHSV(((i - 1) / 6 + (sideIdx - 1) * 0.12) % 1, 1, 1), 0.10)
+			table.insert(wingParts[side], {part = part, index = i, dir = dir, len = len})
+		end
+	end
+	for i = 1, 18 do
+		table.insert(haloSegments, {part = makeWorldPart("NeonHaloSeg_" .. i, Vector3.new(0.16, 0.16, 0.56), Color3.new(1, 1, 1), 0.08), index = i, total = 18})
+	end
+	for i = 1, 16 do
+		table.insert(groundSegments, {part = makeWorldPart("NeonGroundSeg_" .. i, Vector3.new(0.14, 0.14, 1.35), Color3.new(1, 1, 1), 0.35), index = i, total = 16})
+	end
+end
+buildWingsAndHalo()
+
+local function clearWingsAndHalo()
+	auraFolder:ClearAllChildren()
+	table.clear(wingParts.left); table.clear(wingParts.right)
+	table.clear(haloSegments); table.clear(groundSegments)
+	pcall(function() auraFolder:Destroy() end)
+end
+
+---------------------------------------------------------------- 歩行速度3重維持
+local function getTargetWalkSpeed()
+	return cfg.walkSpeedOn and math.clamp(cfg.walkSpeed or 48, 16, 300) or 16
+end
+
+local function enforceWalkSpeed(hum, root)
+	if not hum or hum.Health <= 0 then return end
+	local targetSpeed = getTargetWalkSpeed()
+	if math.abs(hum.WalkSpeed - targetSpeed) > 0.05 then
+		pcall(function() hum.WalkSpeed = targetSpeed end)
+	end
+	if cfg.walkSpeedOn and cfg.walkVelBoost and root and root.Parent then
+		local moveDir = hum.MoveDirection
+		if moveDir.Magnitude > 0.05 then
+			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+			if flatDir.Magnitude > 0.01 then
+				flatDir = flatDir.Unit
+				local vel = root.AssemblyLinearVelocity
+				local curFlatSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+				local desiredSpeed = math.min(targetSpeed, 140)
+				if curFlatSpeed < desiredSpeed * 0.88 then
+					local blended = flatDir * desiredSpeed
+					pcall(function()
+						root.AssemblyLinearVelocity = Vector3.new(blended.X, vel.Y, blended.Z)
+					end)
+				end
+			end
+		end
+	end
+end
+
+local speedConn = nil
+local function hookHumanoidSpeed(hum)
+	if speedConn then pcall(function() speedConn:Disconnect() end); speedConn = nil end
+	if not hum then return end
+	enforceWalkSpeed(hum, hum.RootPart)
+	speedConn = hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+		if not alive then return end
+		enforceWalkSpeed(hum, hum.RootPart)
+	end)
+	table.insert(connections, speedConn)
+end
+
+local selfYaw, lastAuraTick = 0, 0
+connect(RunService.Heartbeat, function(dt)
+	if not alive then return end
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local head = char and char:FindFirstChild("Head")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local active = cfg.on and char and root and hum and hum.Health > 0
+
+	if hum and hum.Health > 0 then
+		enforceWalkSpeed(hum, root)
+	end
+
+	-- 自分回転は毎フレーム滑らかに反映
+	if active and cfg.selfSpin then
+		selfYaw = (selfYaw + dt * (cfg.selfSpinSpeed or 960)) % 360
+		local pos = root.Position
+		local _, _, rz = root.CFrame:ToOrientation()
+		root.CFrame = CFrame.new(pos) * CFrame.Angles(0, math.rad(selfYaw), rz)
+	end
+
+	local now = os.clock()
+	if now - lastAuraTick < 0.02 then return end
+	lastAuraTick = now
+
+	local flap = math.sin(now * (cfg.wingFlapSpeed or 4.5)) * 0.34
+	for _, side in ipairs({"left", "right"}) do
+		for _, w in ipairs(wingParts[side]) do
+			local show = active and cfg.rainbowWings
+			w.part.Transparency = show and 0.10 or 1
+			if show then
+				local fanAngle = math.rad(22 + (w.index - 1) * 16)
+				w.part.CFrame = (root.CFrame * CFrame.new(w.dir * 0.48, 0.65, 0.62))
+					* CFrame.Angles(0, w.dir * (0.35 + flap * 0.55), -w.dir * (fanAngle + flap * 0.45))
+					* CFrame.new(0, w.len * 0.45, 0)
+				w.part.Color = Color3.fromHSV((now * 0.65 + w.index * 0.13 + (w.dir > 0 and 0.25 or 0)) % 1, 0.95, 1)
+			end
+		end
+	end
+
+	local showHalo = active and cfg.angelHalo
+	local haloCenter = (head and head.Position or (root and (root.Position + Vector3.new(0, 2.4, 0)) or Vector3.zero)) + Vector3.new(0, 1.32 + math.sin(now * 3.0) * 0.10, 0)
+	local haloTilt = CFrame.Angles(math.rad(14), now * 2.6, math.rad(-8))
+	for _, s in ipairs(haloSegments) do
+		s.part.Transparency = showHalo and 0.08 or 1
+		if showHalo then
+			local ang = (s.index / s.total) * math.pi * 2
+			local worldPos = haloCenter + haloTilt:VectorToWorldSpace(Vector3.new(math.cos(ang) * 1.28, 0, math.sin(ang) * 1.28))
+			local tangent = haloTilt:VectorToWorldSpace(Vector3.new(-math.sin(ang), 0, math.cos(ang)))
+			s.part.CFrame = CFrame.lookAt(worldPos, worldPos + tangent)
+			s.part.Color = Color3.fromHSV((now * 0.55 + s.index / s.total) % 1, 0.95, 1)
+		end
+	end
+
+	local showGround = active and cfg.groundRing and root ~= nil
+	local groundCenter = root and (root.Position - Vector3.new(0, 2.75, 0)) or Vector3.zero
+	for _, g in ipairs(groundSegments) do
+		g.part.Transparency = showGround and 0.35 or 1
+		if showGround then
+			local ang = (g.index / g.total) * math.pi * 2 + now * 1.4
+			local pos = groundCenter + Vector3.new(math.cos(ang) * 3.4, 0, math.sin(ang) * 3.4)
+			g.part.CFrame = CFrame.lookAt(pos, pos + Vector3.new(-math.sin(ang), 0, math.cos(ang)))
+			g.part.Color = Color3.fromHSV((now * 0.45 + g.index / g.total) % 1, 0.9, 1)
+		end
+	end
+end)
+
+---------------------------------------------------------------- マイクラ風スキン適用
+local mcAppliedChars = setmetatable({}, {__mode = "k"})
+local mcSavedParts = setmetatable({}, {__mode = "k"})
+local mcSavedColors = setmetatable({}, {__mode = "k"})
+local function clearMinecraftSkin(char)
+	local saved = mcSavedParts[char]
+	if saved then
+		for part, info in pairs(saved) do
+			if part and part.Parent then pcall(function() part.Color = info.Color; part.Material = info.Material; part.Transparency = info.Transparency end) end
+		end
+		mcSavedParts[char] = nil
+	end
+	local bc = char and char:FindFirstChildOfClass("BodyColors")
+	local sc = mcSavedColors[char]
+	if bc and sc then
+		pcall(function()
+			bc.HeadColor3, bc.TorsoColor3, bc.LeftArmColor3, bc.RightArmColor3, bc.LeftLegColor3, bc.RightLegColor3 =
+				sc.Head, sc.Torso, sc.LA, sc.RA, sc.LL, sc.RL
+		end)
+		mcSavedColors[char] = nil
+	end
+	mcAppliedChars[char] = nil
+end
+local function applyMinecraftSkin(char, palIdx)
+	if not char then return end
+	local pal = MC_PALETTES[palIdx] or MC_PALETTES[1]
+	local saved = mcSavedParts[char] or {}; mcSavedParts[char] = saved
+	local bc = char:FindFirstChildOfClass("BodyColors")
+	if bc then
+		if not mcSavedColors[char] then
+			mcSavedColors[char] = {Head = bc.HeadColor3, Torso = bc.TorsoColor3, LA = bc.LeftArmColor3, RA = bc.RightArmColor3, LL = bc.LeftLegColor3, RL = bc.RightLegColor3}
+		end
+		pcall(function()
+			bc.HeadColor3 = pal.head; bc.TorsoColor3 = pal.shirt
+			bc.LeftArmColor3 = pal.shirt; bc.RightArmColor3 = pal.shirt
+			bc.LeftLegColor3 = pal.pants; bc.RightLegColor3 = pal.pants
+		end)
+	end
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("SelectionBox") and d.Name == "NeonMCBox" then pcall(function() d:Destroy() end)
+		elseif d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+			if not saved[d] then saved[d] = {Color = d.Color, Material = d.Material, Transparency = d.Transparency} end
+			local n = d.Name:lower()
+			local col = n:find("head") and pal.head or ((n:find("leg") or n:find("foot") or n:find("thigh")) and pal.pants or pal.shirt)
+			pcall(function() d.Material = Enum.Material.SmoothPlastic; d.Color = col end)
+		elseif d:IsA("SpecialMesh") and d.Parent and d.Parent.Name == "Head" then
+			pcall(function() d.Scale = Vector3.new(1.25, 1.25, 1.25) end)
+		end
+	end
+	mcAppliedChars[char] = palIdx
+end
+local function syncMinecraftSkins()
+	local palIdx = cfg.mcPalette or 1
+	if player.Character then
+		if cfg.mcSkinSelf then if mcAppliedChars[player.Character] ~= palIdx then applyMinecraftSkin(player.Character, palIdx) end
+		else clearMinecraftSkin(player.Character) end
+	end
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= player and other.Character then
+			if cfg.mcSkinOthers then if mcAppliedChars[other.Character] ~= palIdx then applyMinecraftSkin(other.Character, palIdx) end
+			else clearMinecraftSkin(other.Character) end
+		end
+	end
+end
+
+---------------------------------------------------------------- 敵判定・AllPlayersLineESP・弾道・キル演出
+local function isEnemy(other)
+	if not other or other == player then return false end
+	if player.Team ~= nil and other.Team ~= nil then return other.Team ~= player.Team end
+	return true
+end
+local function isESPTarget(other)
+	if not other or other == player then return false end
+	if cfg.espIncludeTeammates then return true end
+	return isEnemy(other)
+end
+local function isValidAimTarget(other) return other and other ~= player and (cfg.teamKill or isEnemy(other)) end
+local function isOccluderPart(hit, targetChar)
+	if not hit or not hit:IsA("BasePart") then return false end
+	if targetChar and hit:IsDescendantOf(targetChar) then return false end
+	if hit.Transparency >= 0.95 then return false end
+	local n = hit.Name:lower()
+	if n:find("hitbox") or n:find("effect") or n:find("tracer") or n:find("neon") then return false end
+	return hit.CanCollide or hit.Material == Enum.Material.Glass or n:find("wall") ~= nil or n:find("door") ~= nil
+end
+local function rayClearToTarget(origin, targetPos, targetChar)
+	local myChar = player.Character; if not myChar then return false end
+	local params = RaycastParams.new(); params.FilterType = Enum.RaycastFilterType.Exclude; params.IgnoreWater = true; params.FilterDescendantsInstances = {myChar}
+	local dir = targetPos - origin; local dist = dir.Magnitude; if dist < 0.25 then return true end
+	local curOrigin, remaining = origin, dist
+	for _ = 1, 5 do
+		local res = workspace:Raycast(curOrigin, dir.Unit * remaining, params)
+		if not res then return true end
+		if targetChar and res.Instance:IsDescendantOf(targetChar) then return true end
+		if isOccluderPart(res.Instance, targetChar) then return false end
+		local step = (res.Position - curOrigin).Magnitude + 0.05
+		curOrigin = res.Position + dir.Unit * 0.05; remaining -= step
+		if remaining <= 0.2 then return true end
+	end
+	return false
+end
+local function isVisibleTarget(camPos, myPos, targetChar, part)
+	if not cfg.silentWallCheck then return true end
+	return rayClearToTarget(camPos, part.Position, targetChar) and rayClearToTarget(myPos + Vector3.new(0, 1.4, 0), part.Position, targetChar)
+end
+
+local MAX_ESP_PLAYERS = 24
+local espContainer = Instance.new("Folder")
+espContainer.Name = "AllPlayersLineESP"
+local okEspParent = pcall(function()
+	espContainer.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+end)
+if not okEspParent or not espContainer.Parent then
+	espContainer.Parent = playerGui
+end
+local espMap = {}
+
+local function getOrCreateESP(other)
+	local id = other.UserId
+	if espMap[id] then return espMap[id] end
+
+	local hl = Instance.new("Highlight")
+	hl.Name = "ESP_Box_" .. id
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.FillTransparency = 0.72
+	hl.OutlineTransparency = 0
+	hl.Enabled = false
+	hl.Parent = espContainer
+
+	local aStart = Instance.new("Attachment")
+	aStart.Name = "ESP_Start"
+	aStart.Parent = workspace.Terrain
+
+	local aEnd = Instance.new("Attachment")
+	aEnd.Name = "ESP_End"
+	aEnd.Parent = workspace.Terrain
+
+	local tracer = Instance.new("Beam")
+	tracer.Name = "ESP_Tracer"
+	tracer.Attachment0 = aStart
+	tracer.Attachment1 = aEnd
+	tracer.Color = RAINBOW
+	tracer.FaceCamera = true
+	tracer.Width0 = 0.14
+	tracer.Width1 = 0.14
+	tracer.LightEmission = 1
+	tracer.LightInfluence = 0
+	tracer.Transparency = NumberSequence.new(0)
+	tracer.Enabled = false
+	tracer.Parent = aStart
+
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "ESP_Tag_" .. id
+	bb.AlwaysOnTop = true
+	bb.Size = UDim2.fromOffset(160, 24)
+	bb.StudsOffset = Vector3.new(0, 4.2, 0)
+	bb.Enabled = false
+	bb.Parent = espContainer
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundTransparency = 1
+	lbl.TextStrokeTransparency = 0.15
+	lbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 12
+	lbl.Parent = bb
+
+	local item = {hl = hl, aStart = aStart, aEnd = aEnd, tracer = tracer, bb = bb, lbl = lbl}
+	espMap[id] = item
+	return item
+end
+
+local function removeESP(userId)
+	local item = espMap[userId]
+	if not item then return end
+	pcall(function() item.hl:Destroy() end)
+	pcall(function() item.aStart:Destroy() end)
+	pcall(function() item.aEnd:Destroy() end)
+	pcall(function() item.bb:Destroy() end)
+	espMap[userId] = nil
+end
+
+local function clearESP()
+	for id in pairs(espMap) do removeESP(id) end
+	pcall(function() espContainer:Destroy() end)
+end
+connect(Players.PlayerRemoving, function(p) removeESP(p.UserId) end)
+
+local espCount, lastSkinSync, lastEspTick = 0, 0, 0
+local function updateESPFrame(now)
+	if now - lastSkinSync >= 0.12 then
+		lastSkinSync = now
+		syncMinecraftSkins()
+	end
+	if now - lastEspTick < 0.08 then return end
+	lastEspTick = now
+
+	local myChar = player.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	local active = {}
+	local shown = 0
+
+	if cfg.espRainbow and myRoot then
+		local myPos = myRoot.Position
+		local maxDist = cfg.espMaxDist or 1500
+		for i, other in ipairs(Players:GetPlayers()) do
+			if shown >= MAX_ESP_PLAYERS then break end
+			if isESPTarget(other) and other.Character then
+				local root = other.Character:FindFirstChild("HumanoidRootPart")
+				local hum = other.Character:FindFirstChildOfClass("Humanoid")
+				if root and hum and hum.Health > 0 then
+					local dist = (root.Position - myPos).Magnitude
+					if dist <= maxDist then
+						local col = Color3.fromHSV((now * 0.45 + i * 0.12) % 1, 0.95, 1)
+						local item = getOrCreateESP(other)
+
+						item.hl.Adornee = other.Character
+						item.hl.FillColor = col
+						item.hl.OutlineColor = col
+						item.hl.Enabled = cfg.espBox
+
+						item.aStart.WorldPosition = myPos
+						item.aEnd.WorldPosition = root.Position
+						item.tracer.Enabled = cfg.espLines
+
+						if cfg.espShowNames then
+							item.bb.Adornee = root
+							item.lbl.Text = string.format("%s [%dm]", other.DisplayName, math.floor(dist))
+							item.lbl.TextColor3 = col
+							item.bb.Enabled = true
+						else
+							item.bb.Enabled = false
+						end
+
+						active[other.UserId] = true
+						shown += 1
+					end
+				end
+			end
+		end
+	end
+
+	espCount = shown
+	for id, item in pairs(espMap) do
+		if not active[id] then
+			item.hl.Enabled = false
+			item.tracer.Enabled = false
+			item.bb.Enabled = false
+		end
+	end
+end
+
+local tracerPool, tracerIdx, activeFollowBeams = {}, 0, {}
+local function spawnFollowTracer(startPartOrPos, targetPart, fallbackPos, duration)
+	if not alive then return end
+	tracerIdx = (tracerIdx % 18) + 1; local slot = tracerPool[tracerIdx]
+	if not slot then
+		local a0 = new("Attachment", {Name = "NeonTracer"}, workspace.Terrain); local a1 = new("Attachment", {Name = "NeonTracer"}, workspace.Terrain)
+		local b = new("Beam", {Attachment0 = a0, Attachment1 = a1, Color = RAINBOW, FaceCamera = true, Width0 = 0.22, Width1 = 0.10, LightEmission = 1, LightInfluence = 0, Enabled = false}, a0)
+		slot = {a0 = a0, a1 = a1, beam = b, token = 0}; tracerPool[tracerIdx] = slot
+	end
+	slot.token += 1; local tok = slot.token; slot.beam.Enabled = true
+	activeFollowBeams[slot] = {slot = slot, token = tok, startRef = startPartOrPos, targetPart = targetPart, fallback = fallbackPos, expires = os.clock() + (duration or 0.24)}
+	task.delay(duration or 0.24, function()
+		if activeFollowBeams[slot] and activeFollowBeams[slot].token == tok then activeFollowBeams[slot] = nil end
+		if alive and slot.token == tok then pcall(function() slot.beam.Enabled = false end) end
+	end)
+end
+local lastBeamTick = 0
+connect(RunService.Heartbeat, function()
+	local now = os.clock(); if now - lastBeamTick < 0.04 then return end; lastBeamTick = now
+	for slot, entry in pairs(activeFollowBeams) do
+		if now > entry.expires or slot.token ~= entry.token then activeFollowBeams[slot] = nil
+		else
+			local sPos = typeof(entry.startRef) == "Vector3" and entry.startRef or (entry.startRef and entry.startRef.Parent and (entry.startRef:IsA("Attachment") and entry.startRef.WorldPosition or entry.startRef.Position))
+			local tPos = (entry.targetPart and entry.targetPart.Parent) and entry.targetPart.Position or entry.fallback
+			if sPos and tPos then slot.a0.WorldPosition = sPos; slot.a1.WorldPosition = tPos end
+		end
+	end
+end)
+local function clearTracers()
+	table.clear(activeFollowBeams)
+	for _, slot in pairs(tracerPool) do pcall(function() slot.a0:Destroy(); slot.a1:Destroy() end) end
+	table.clear(tracerPool)
+end
+
+local savedJointC0, emoteBurstUntil, lastDanceTick = setmetatable({}, {__mode = "k"}), 0, 0
+local function triggerEmoteBurst() emoteBurstUntil = os.clock() + 1.8 end
+local function restoreDanceJoints()
+	for joint, c0 in pairs(savedJointC0) do if joint and joint.Parent then pcall(function() joint.C0 = c0 end) end end
+	table.clear(savedJointC0)
+end
+connect(RunService.Heartbeat, function()
+	local now = os.clock(); if now - lastDanceTick < 0.04 then return end; lastDanceTick = now
+	local char = player.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hum or hum.Health <= 0 then return end
+	if not (cfg.danceMove and (hum.MoveDirection.Magnitude > 0.08 or now < emoteBurstUntil)) then
+		if next(savedJointC0) ~= nil then restoreDanceJoints() end; return
+	end
+	local t = now * (6.0 * (cfg.danceSpeed or 1.0))
+	local sway, bounce, armSwing = math.sin(t) * 0.2, math.abs(math.cos(t)) * 0.12, math.sin(t * 1.4) * 0.55
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("Motor6D") then
+			if savedJointC0[d] == nil then savedJointC0[d] = d.C0 end
+			local n = d.Name:lower()
+			if n:find("shoulder") or n:find("arm") then
+				local side = (n:find("left") or n == "lh") and 1 or -1
+				d.C0 = savedJointC0[d] * CFrame.Angles(armSwing * side, 0, sway * 0.45)
+			elseif n == "rootjoint" then
+				d.C0 = savedJointC0[d] * CFrame.new(sway * 0.7, bounce, 0) * CFrame.Angles(0, sway * 0.4, 0)
+			end
+		end
+	end
+end)
+
+local lastKillEffect, trackedHealth, lastKillTick = 0, setmetatable({}, {__mode = "k"}), 0
+local function spawnKillBurst(originPos)
+	if not cfg.killBurst or not originPos then return end
+	task.spawn(function()
+		local shards = {}
+		for i = 1, 10 do
+			local ang = (i / 10) * math.pi * 2
+			local dir = Vector3.new(math.cos(ang), 0.45 + (i % 3) * 0.22, math.sin(ang)).Unit
+			local p = makeWorldPart("NeonKillShard", Vector3.new(0.22, 0.22, 0.85), Color3.fromHSV(i / 10, 1, 1), 0.1)
+			p.CFrame = CFrame.lookAt(originPos, originPos + dir)
+			table.insert(shards, {part = p, pos = originPos, vel = dir * 24})
+		end
+		local t0 = os.clock()
+		while alive and os.clock() - t0 < 0.45 do
+			local dt = RunService.Heartbeat:Wait(); local alpha = (os.clock() - t0) / 0.45
+			for _, s in ipairs(shards) do
+				if s.part and s.part.Parent then
+					s.vel = s.vel * 0.92 - Vector3.new(0, 18 * dt, 0); s.pos += s.vel * dt
+					s.part.CFrame = CFrame.lookAt(s.pos, s.pos + s.vel); s.part.Transparency = math.clamp(0.1 + alpha * 0.9, 0, 1)
+				end
+			end
+		end
+		for _, s in ipairs(shards) do pcall(function() s.part:Destroy() end) end
+	end)
+end
+local function triggerKillEffect(pos, name)
+	if not alive or not cfg.killEffect then return end
+	local now = os.clock(); if now - lastKillEffect < 0.35 then return end; lastKillEffect = now
+	killBanner.Text = "◆ ELIMINATED: " .. tostring(name or "TARGET") .. " ◆"; killBanner.Visible = true
+	task.delay(1.1, function() if alive then killBanner.Visible = false end end)
+	if pos then spawnFollowTracer(pos - Vector3.new(0, 3, 0), nil, pos + Vector3.new(0, 9, 0), 0.75); spawnKillBurst(pos) end
+end
+connect(RunService.Heartbeat, function()
+	if not cfg.killEffect then return end
+	local now = os.clock(); if now - lastKillTick < 0.16 then return end; lastKillTick = now
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= player and other.Character then
+			local hum = other.Character:FindFirstChildOfClass("Humanoid"); local root = other.Character:FindFirstChild("HumanoidRootPart")
+			if hum then
+				local prev = trackedHealth[hum]
+				if prev and prev > 0 and hum.Health <= 0 then triggerKillEffect(root and root.Position, other.DisplayName) end
+				trackedHealth[hum] = hum.Health
+			end
+		end
+	end
+end)
+
+---------------------------------------------------------------- 円内サイレント＆リロード完全同期TB
+local cachedTargetPart, cachedTargetPlayer, cachedCenterPos, lastTargetTick = nil, nil, Vector3.zero, 0
+local function computeCache()
+	local myChar = player.Character; local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart"); local cam = workspace.CurrentCamera
+	if not myRoot or not cam then cachedTargetPart, cachedTargetPlayer = nil, nil; return end
+	local vp = cam.ViewportSize; local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local ray = cam:ViewportPointToRay(center.X, center.Y)
+	local params = RaycastParams.new(); params.FilterType = Enum.RaycastFilterType.Exclude; params.IgnoreWater = true; params.FilterDescendantsInstances = {myChar}
+	local cRes = workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+	cachedCenterPos = cRes and cRes.Position or (ray.Origin + ray.Direction * 1000)
+	if not cfg.silentAim and not cfg.triggerBot then cachedTargetPart, cachedTargetPlayer = nil, nil; return end
+	local radius = (cfg.circleSize or 180) * 0.5
+	local bestScore, bestPart, bestPlayer = math.huge, nil, nil
+	for _, other in ipairs(Players:GetPlayers()) do
+		if isValidAimTarget(other) and other.Character then
+			local hum = other.Character:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 and not other.Character:FindFirstChildOfClass("ForceField") then
+				for _, partName in ipairs({"UpperTorso", "HumanoidRootPart", "Head"}) do
+					local part = other.Character:FindFirstChild(partName)
+					if part and part:IsA("BasePart") and (myRoot.Position - part.Position).Magnitude <= cfg.silentMaxDist then
+						local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+						if onScreen and sp.Z > 0 then
+							local sDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+							if sDist <= radius and isVisibleTarget(cam.CFrame.Position, myRoot.Position, other.Character, part) then
+								if sDist < bestScore then bestScore, bestPart, bestPlayer = sDist, part, other end; break
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	cachedTargetPart, cachedTargetPlayer = bestPart, bestPlayer
+end
+local function getCircleTarget()
+	if not cfg.silentAim and not cfg.triggerBot then return nil, nil end
+	if cachedTargetPart and cachedTargetPart.Parent and isValidAimTarget(cachedTargetPlayer) then
+		local cam = workspace.CurrentCamera; local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		if cam and myRoot and isVisibleTarget(cam.CFrame.Position, myRoot.Position, cachedTargetPlayer.Character, cachedTargetPart) then
+			return cachedTargetPart, cachedTargetPlayer
+		end
+	end
+	return nil, nil
+end
+
+local shot = env.NeonShot or {active = false}; env.NeonShot = shot; shot.mouse = player:GetMouse()
+local canHook = hookmetamethod and checkcaller and getnamecallmethod
+if canHook and not shot.hooked then
+	shot.hooked = true; local wrap = newcclosure or function(f) return f end
+	local oldIndex; oldIndex = hookmetamethod(game, "__index", wrap(function(self, key)
+		if alive and shot.active and self == shot.mouse and not checkcaller() and (key == "Hit" or key == "Target" or key == "UnitRay" or key == "Origin" or key == "X" or key == "Y") then
+			local cam = workspace.CurrentCamera; local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+			local targetPart, targetPlr = getCircleTarget(); local origin = cam and cam.CFrame.Position or Vector3.zero
+			if targetPart and isValidAimTarget(targetPlr) then
+				local dir = (targetPart.Position - origin).Unit
+				if key == "UnitRay" then return Ray.new(origin, dir) end
+				if key == "Target" then return targetPart end
+				if key == "Hit" then return CFrame.lookAt(targetPart.Position, targetPart.Position + dir) end
+				if key == "X" or key == "Y" then
+					local sp = cam and cam:WorldToViewportPoint(targetPart.Position)
+					if sp then return key == "X" and sp.X or (sp.Y - (shot.inset or 0)) end
+				end
+				return CFrame.lookAt(origin, targetPart.Position)
+			end
+			local pos = cachedCenterPos; local dir = (pos - origin).Magnitude > 0.1 and (pos - origin).Unit or Vector3.zAxis
+			if key == "UnitRay" then return Ray.new(origin, dir) end
+			if key == "X" then return vp.X * 0.5 end; if key == "Y" then return vp.Y * 0.5 - (shot.inset or 0) end
+			if key == "Hit" then return CFrame.lookAt(pos, pos + dir) end
+			return CFrame.lookAt(origin, pos)
+		end
+		return oldIndex(self, key)
+	end))
+	local oldNamecall; oldNamecall = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+		if alive and shot.active and not checkcaller() then
+			local method = getnamecallmethod(); local cam = workspace.CurrentCamera
+			if (method == "ViewportPointToRay" or method == "ScreenPointToRay") and self == cam then
+				local targetPart, targetPlr = getCircleTarget()
+				if targetPart and isValidAimTarget(targetPlr) and cam then return Ray.new(cam.CFrame.Position, (targetPart.Position - cam.CFrame.Position).Unit) end
+			end
+			if method == "GetMouseLocation" and self == UIS then
+				local targetPart, targetPlr = getCircleTarget()
+				if targetPart and isValidAimTarget(targetPlr) and cam then
+					local sp = cam:WorldToViewportPoint(targetPart.Position); if sp then return Vector2.new(sp.X, sp.Y) end
+				end
+				if cam then return cam.ViewportSize * 0.5 end
+			end
+		end
+		return oldNamecall(self, ...)
+	end))
+end
+
+local lastTriggerShot, shotsInMag, reloadUntil, tbLockedUntilReload, fireFlashUntil = 0, 0, 0, false, 0
+local lastToolName = nil
+local refreshUI
+local function startReloadSync(reason)
+	local now = os.clock()
+	local dur = math.max(0.4, cfg.reloadCooldown or 1.6)
+	reloadUntil = now + dur
+	shotsInMag = 0
+	tbLockedUntilReload = true
+	if refreshUI then refreshUI() end
+end
+local function resetReloadNow()
+	reloadUntil, shotsInMag, tbLockedUntilReload = 0, 0, false
+	cfg.triggerBot = true
+	if refreshUI then refreshUI() end
+end
+local function emitShotLines(tool)
+	if not cfg.tracer or not player.Character then return end
+	local from = tool and (tool:FindFirstChild("Muzzle", true) or tool:FindFirstChild("Handle")) or player.Character:FindFirstChild("HumanoidRootPart")
+	if not from then return end
+	local targetPart, targetPlr = getCircleTarget()
+	spawnFollowTracer(from, (targetPart and isValidAimTarget(targetPlr)) and targetPart or nil, cachedCenterPos, 0.22)
+end
+local function fireToolOnce(tool)
+	local fired = false
+	if tool then
+		fired = pcall(function() tool:Activate() end)
+	end
+	if mouse1click then
+		local okClick = pcall(mouse1click)
+		fired = fired or okClick
+	end
+	if fired then
+		fireFlashUntil = os.clock() + 0.14
+		emitShotLines(tool)
+	end
+	return fired
+end
+
+connect(RunService.Heartbeat, function()
+	if not alive or not cfg.on then return end
+	cfg.triggerBot = true
+	local now = os.clock()
+	if now - lastTargetTick >= 0.02 then lastTargetTick = now; computeCache() end
+	local char = player.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	local curToolName = tool and tool.Name or nil
+	if lastToolName and curToolName ~= lastToolName and cfg.reloadGuard then
+		startReloadSync("tool_switch")
+	end
+	lastToolName = curToolName
+	if not tool then return end
+
+	if cfg.reloadGuard and (tbLockedUntilReload or now < reloadUntil) then
+		if now >= reloadUntil and reloadUntil > 0 then
+			reloadUntil = 0
+			if cfg.autoResumeTB then tbLockedUntilReload = false; if refreshUI then refreshUI() end end
+		end
+		return
+	end
+	local targetPart, targetPlr = getCircleTarget(); if not (targetPart and isValidAimTarget(targetPlr)) then return end
+	if now - lastTriggerShot < math.max(0.03, cfg.triggerDelay or 0.06) then return end
+	lastTriggerShot = now
+	if fireToolOnce(tool) then
+		shotsInMag += 1
+		if cfg.reloadGuard and shotsInMag >= math.max(1, cfg.burstBeforeReload or 6) then
+			startReloadSync("mag_empty")
+		end
+	end
+end)
+
+---------------------------------------------------------------- 元の照準非表示＆シェーダー
+local hidden = {}
+local mouseWasEnabled, mouseHidden = UIS.MouseIconEnabled, false
+local function isGameCrosshair(o)
+	if not (o:IsA("ScreenGui") or o:IsA("GuiObject")) or o:IsA("GuiButton") then return false end
+	if o == gui or o:IsDescendantOf(gui) then return false end
+	local n = o.Name:lower():gsub("[%s_%-]", "")
+	return n:find("crosshair") ~= nil or n:find("reticle") ~= nil or n:find("reticule") ~= nil or n == "cursor" or n == "mousecursor" or n == "aimdot"
+end
+local function hide(o)
+	if not alive or not cfg.on or not cfg.hideGame or hidden[o] or not isGameCrosshair(o) then return end
+	local prop = o:IsA("ScreenGui") and "Enabled" or "Visible"
+	local okProp, oldVal = pcall(function() return o[prop] end); if not okProp then return end
+	hidden[o] = {prop = prop, old = oldVal}; pcall(function() o[prop] = false end)
+	hidden[o].conn = o:GetPropertyChangedSignal(prop):Connect(function()
+		if alive and cfg.on and cfg.hideGame then pcall(function() o[prop] = false end) end
+	end)
+end
+local function restoreGame()
+	for o, info in pairs(hidden) do pcall(function() info.conn:Disconnect(); o[info.prop] = info.old end) end
+	table.clear(hidden)
+	if mouseHidden then pcall(function() UIS.MouseIconEnabled = mouseWasEnabled end); mouseHidden = false end
+end
+local function updateHide()
+	if cfg.on and cfg.hideGame then for _, o in ipairs(playerGui:GetDescendants()) do hide(o) end else restoreGame() end
+end
+connect(playerGui.DescendantAdded, function(o) task.defer(hide, o) end)
+
+local effects, saved = {}, {}
+local SHADERS = {
+	{"サイバーネオン", tint = Color3.fromRGB(220, 242, 255), sat = 0.55, con = 0.5, exp = -0.15, bloom = 1.75, haze = Color3.fromRGB(85, 120, 200), decay = Color3.fromRGB(28, 36, 75), density = 0.34, time = 1.5},
+	{"あざやかHDR", tint = Color3.fromRGB(255, 248, 238), sat = 0.65, con = 0.42, exp = -0.05, bloom = 1.4, haze = Color3.fromRGB(140, 175, 230), decay = Color3.fromRGB(55, 75, 120), density = 0.25, time = 18.2},
+	{"黄金の夕焼け", tint = Color3.fromRGB(255, 185, 140), sat = 0.6, con = 0.48, exp = -0.18, bloom = 1.85, haze = Color3.fromRGB(220, 110, 75), decay = Color3.fromRGB(70, 28, 60), density = 0.36, time = 17.4},
+	{"ミッドナイト(夜)", tint = Color3.fromRGB(150, 185, 255), sat = 0.58, con = 0.6, exp = 0.14, bloom = 2.15, haze = Color3.fromRGB(28, 42, 96), decay = Color3.fromRGB(6, 10, 28), density = 0.42, time = 0},
+}
+local function setProp(obj, prop, val) pcall(function() saved[obj] = saved[obj] or {}; if saved[obj][prop] == nil then saved[obj][prop] = obj[prop] end; obj[prop] = val end) end
+local function clearShader()
+	for _, e in ipairs(effects) do pcall(function() e:Destroy() end) end; table.clear(effects)
+	for obj, props in pairs(saved) do for prop, val in pairs(props) do pcall(function() obj[prop] = val end) end end; table.clear(saved)
+end
+local function updateShader()
+	clearShader()
+	local want = cfg.shader and (SHADERS[cfg.shaderStyle] and cfg.shaderStyle or 4) or 0
+	if want ~= 0 then
+		local p = SHADERS[want]
+		table.insert(effects, new("ColorCorrectionEffect", {TintColor = p.tint, Saturation = p.sat, Contrast = p.con, Brightness = 0.04}, Lighting))
+		table.insert(effects, new("BloomEffect", {Intensity = p.bloom, Size = 48, Threshold = 0.98}, Lighting))
+		table.insert(effects, new("SunRaysEffect", {Intensity = 0.3, Spread = 1.0}, Lighting))
+		setProp(Lighting, "ExposureCompensation", p.exp)
+		if p.time then setProp(Lighting, "ClockTime", p.time) end
+		local air = Lighting:FindFirstChildOfClass("Atmosphere")
+		if air then setProp(air, "Density", p.density); setProp(air, "Color", p.haze); setProp(air, "Decay", p.decay) end
+	end
+	if cfg.shadowBoost then
+		setProp(Lighting, "GlobalShadows", true); setProp(Lighting, "ShadowSoftness", 0.05)
+		setProp(Lighting, "EnvironmentDiffuseScale", 1); setProp(Lighting, "EnvironmentSpecularScale", 1)
+	end
+end
+
+---------------------------------------------------------------- コンパクト可動UI
+local Pal = {
+	void = Color3.fromRGB(10, 14, 12), panel = Color3.fromRGB(16, 22, 19),
+	surface = Color3.fromRGB(24, 32, 28), raised = Color3.fromRGB(34, 46, 40),
+	hair = Color3.fromRGB(54, 72, 62), ink = Color3.fromRGB(238, 246, 241),
+	muted = Color3.fromRGB(136, 156, 145), pure = Color3.new(1, 1, 1),
+}
+local gradStart, gradEnd = Color3.fromRGB(118, 198, 108), Color3.fromRGB(214, 232, 138)
+local function grad(inst, angle) return new("UIGradient", {Rotation = angle or 0, Color = ColorSequence.new(gradStart, gradEnd)}, inst) end
+local function box(parent, size, pos, col, r)
+	local f = new("Frame", {Size = size, Position = pos or UDim2.new(), BackgroundColor3 = col or Pal.surface, BorderSizePixel = 0}, parent)
+	if r then corner(f, UDim.new(0, r)) end; return f
+end
+local function lbl(parent, text, size, pos, ts, col, font, align)
+	return new("TextLabel", {
+		BackgroundTransparency = 1, Text = text, Size = size, Position = pos,
+		TextSize = ts, TextColor3 = col or Pal.ink, Font = font or Enum.Font.GothamMedium,
+		TextXAlignment = align or Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, parent)
+end
+local function tap(parent, size, pos)
+	return new("TextButton", {Text = "", BackgroundTransparency = 1, AutoButtonColor = false, Size = size or UDim2.fromScale(1, 1), Position = pos or UDim2.new()}, parent)
+end
+
+local WIN_W, WIN_H, TOP_H, SIDE_W = 460, 290, 38, 112
+local vpSize = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+local baseFit = math.min(1, (vpSize.X - 16) / WIN_W, (vpSize.Y - 24) / WIN_H)
+
+local rootHolder = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(WIN_W, WIN_H), BackgroundTransparency = 1, Visible = true, ZIndex = 40,
+}, gui)
+local uiScale = new("UIScale", {Scale = baseFit * (cfg.uiScalePct / 100)}, rootHolder)
+
+local mainWin = box(rootHolder, UDim2.fromScale(1, 1), nil, Pal.void, 12)
+mainWin.ClipsDescendants = true; mainWin.Active = true; mainWin.ZIndex = 41
+local winStroke = new("UIStroke", {Color = Pal.pure, Thickness = 1.4}, mainWin)
+local winGrad = grad(winStroke, 0)
+
+local topBar = box(mainWin, UDim2.new(1, 0, 0, TOP_H), nil, Pal.panel); topBar.Active = true; topBar.ZIndex = 42
+grad(box(topBar, UDim2.new(1, 0, 0, 2), UDim2.new(0, 0, 1, -2), Pal.pure), 0)
+lbl(topBar, "MATCHA // MVS2", UDim2.fromOffset(170, TOP_H), UDim2.fromOffset(12, 0), 13, Pal.ink, Enum.Font.GothamBlack)
+local clockLbl = lbl(topBar, "00:00", UDim2.fromOffset(52, TOP_H), UDim2.new(1, -162, 0, 0), 11, Pal.muted, Enum.Font.Code, Enum.TextXAlignment.Right)
+
+local function topBtn(offsetX, glyph, w)
+	local b = new("TextButton", {
+		Text = glyph, Size = UDim2.fromOffset(w or 26, 26), Position = UDim2.new(1, offsetX, 0, 6),
+		BackgroundColor3 = Pal.raised, TextColor3 = Pal.ink, TextSize = 12, Font = Enum.Font.GothamBold, BorderSizePixel = 0, ZIndex = 44,
+	}, topBar)
+	corner(b, UDim.new(0, 7)); new("UIStroke", {Color = Pal.hair, Thickness = 1}, b); return b
+end
+local sizeBtn = topBtn(-104, "小", 30)
+local foldBtn = topBtn(-70, "－", 26)
+local hideBtn = topBtn(-40, "×", 28)
+
+local sideRail = new("ScrollingFrame", {
+	Size = UDim2.new(0, SIDE_W, 1, -TOP_H - 44), Position = UDim2.fromOffset(0, TOP_H),
+	BackgroundColor3 = Pal.panel, BorderSizePixel = 0, ScrollBarThickness = 2,
+	CanvasSize = UDim2.new(0, 0, 0, 9 * 32 + 12), ZIndex = 42,
+}, mainWin)
+local pill = box(sideRail, UDim2.new(1, -10, 0, 28), UDim2.fromOffset(5, 6), Pal.raised, 7); pill.ZIndex = 42
+grad(box(pill, UDim2.new(0, 3, 0.65, 0), UDim2.fromOffset(3, 5), Pal.pure, 2), 90)
+
+local meBox = box(mainWin, UDim2.new(0, SIDE_W - 10, 0, 34), UDim2.fromOffset(5, WIN_H - 39), Pal.surface, 8); meBox.ZIndex = 43
+lbl(meBox, player.DisplayName, UDim2.new(1, -10, 0, 15), UDim2.fromOffset(6, 3), 10, Pal.ink, Enum.Font.GothamBold)
+lbl(meBox, "LINE ESP + SPIN+", UDim2.new(1, -10, 0, 12), UDim2.fromOffset(6, 18), 8, Color3.fromRGB(145, 228, 130), Enum.Font.Code)
+
+local pages, tabs = {}, {}
+local function switchTab(name)
+	for k, t in pairs(tabs) do pages[k].Visible = (k == name); t.TextColor3 = (k == name) and Pal.ink or Pal.muted end
+	if tabs[name] then pill.Position = UDim2.fromOffset(5, tabs[name].Position.Y.Offset) end
+end
+local function makeTab(name, idx)
+	local y = 6 + (idx - 1) * 32
+	local hit = tap(sideRail, UDim2.new(1, -10, 0, 28), UDim2.fromOffset(5, y)); hit.ZIndex = 44
+	local tl = lbl(hit, name, UDim2.new(1, -14, 1, 0), UDim2.fromOffset(10, 0), 11, Pal.muted, Enum.Font.GothamBold)
+	local page = new("ScrollingFrame", {
+		Size = UDim2.new(1, -SIDE_W - 14, 1, -TOP_H - 12), Position = UDim2.fromOffset(SIDE_W + 8, TOP_H + 6),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false, ZIndex = 42,
+	}, mainWin)
+	new("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+	new("UIPadding", {PaddingRight = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8)}, page)
+	tabs[name] = tl; pages[name] = page
+	connect(hit.Activated, function() switchTab(name) end)
+	return page
+end
+
+local refreshers, order = {}, 0
+local function addToggle(parent, title, key, after, forceOn)
+	order += 1
+	local r = box(parent, UDim2.new(1, 0, 0, 30), nil, Pal.surface, 7); r.LayoutOrder = order
+	lbl(r, title, UDim2.new(1, -68, 1, 0), UDim2.fromOffset(10, 0), 11, Pal.ink, Enum.Font.GothamBold)
+	local badge = box(r, UDim2.fromOffset(46, 20), UDim2.new(1, -54, 0.5, -10), Pal.void, 6)
+	local stateLbl = lbl(badge, "", UDim2.fromScale(1, 1), nil, 10, Pal.muted, Enum.Font.Code, Enum.TextXAlignment.Center)
+	table.insert(refreshers, function()
+		if forceOn then cfg[key] = true end
+		local on = cfg[key]
+		stateLbl.Text = on and "ON" or "OFF"
+		stateLbl.TextColor3 = on and Color3.fromRGB(145, 228, 130) or Pal.muted
+		badge.BackgroundColor3 = on and Color3.fromRGB(28, 48, 36) or Pal.void
+	end)
+	connect(tap(r).Activated, function()
+		if forceOn then cfg[key] = true; tbLockedUntilReload = false
+		else cfg[key] = not cfg[key] end
+		if after then after() end; refreshUI()
+	end)
+end
+
+local function addCycle(parent, title, key, listTbl, after)
+	order += 1
+	local r = box(parent, UDim2.new(1, 0, 0, 30), nil, Pal.surface, 7); r.LayoutOrder = order
+	lbl(r, title, UDim2.new(0.45, 0, 1, 0), UDim2.fromOffset(10, 0), 11, Pal.ink, Enum.Font.GothamBold)
+	local vl = lbl(r, "", UDim2.new(0.52, -14, 1, 0), UDim2.new(0.46, 0, 0, 0), 10, Color3.fromRGB(185, 225, 195), Enum.Font.Code, Enum.TextXAlignment.Right)
+	table.insert(refreshers, function() vl.Text = (listTbl[cfg[key]] or tostring(cfg[key])) .. " ▶" end)
+	connect(tap(r).Activated, function() cfg[key] = (cfg[key] % #listTbl) + 1; if after then after() end; refreshUI() end)
+end
+
+local function addGauge(parent, title, key, minV, maxV, stepV, unit, after)
+	order += 1
+	local r = box(parent, UDim2.new(1, 0, 0, 40), nil, Pal.surface, 7); r.LayoutOrder = order
+	local tl = lbl(r, title, UDim2.new(0.65, 0, 0, 18), UDim2.fromOffset(10, 2), 11, Pal.ink, Enum.Font.GothamBold)
+	local vl = lbl(r, "", UDim2.new(0.32, -10, 0, 18), UDim2.new(0.66, 0, 0, 2), 10, Color3.fromRGB(145, 228, 130), Enum.Font.Code, Enum.TextXAlignment.Right)
+	local track = box(r, UDim2.new(1, -20, 0, 10), UDim2.fromOffset(10, 23), Pal.void, 5)
+	local fill = box(track, UDim2.fromScale(0, 1), nil, Pal.pure, 5); grad(fill, 0)
+	local dragging = false
+	local function setFromX(x)
+		local pct = math.clamp((x - track.AbsolutePosition.X) / math.max(1, track.AbsoluteSize.X), 0, 1)
+		local raw = minV + pct * (maxV - minV)
+		cfg[key] = math.clamp(math.floor(raw / stepV + 0.5) * stepV, minV, maxV)
+		if after then after() end; refreshUI()
+	end
+	connect(tap(track).InputBegan, function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = true; setFromX(i.Position.X)
+		end
+	end)
+	connect(UIS.InputChanged, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			setFromX(i.Position.X)
+		end
+	end)
+	connect(UIS.InputEnded, function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+	table.insert(refreshers, function()
+		local pct = math.clamp((cfg[key] - minV) / math.max(0.0001, maxV - minV), 0, 1)
+		fill.Size = UDim2.fromScale(pct, 1)
+		vl.Text = fmtNum(cfg[key], stepV) .. (unit or "")
+		tl.Text = title
+	end)
+end
+
+local function addBtn(parent, title, cb, danger)
+	order += 1
+	local b = new("TextButton", {Text = title, Size = UDim2.new(1, 0, 0, 30), LayoutOrder = order, BackgroundColor3 = danger and Color3.fromRGB(142, 36, 52) or Pal.raised, TextColor3 = Pal.ink, TextSize = 11, Font = Enum.Font.GothamBold, BorderSizePixel = 0}, parent)
+	corner(b, UDim.new(0, 7))
+	connect(b.Activated, function() if cb then pcall(cb) end end)
+end
+
+local pHome   = makeTab("ホーム", 1)
+local pMove   = makeTab("速度・羽", 2)
+local pCross  = makeTab("クロスヘア", 3)
+local pCombat = makeTab("コンバット", 4)
+local pEsp    = makeTab("ESP", 5)
+local pSkin   = makeTab("スキン", 6)
+local pVis    = makeTab("画面", 7)
+local pShader = makeTab("シェーダー", 8)
+local pCfg    = makeTab("設定", 9)
+
+local hero = box(pHome, UDim2.new(1, 0, 0, 48), nil, Pal.pure, 9); hero.LayoutOrder = 0; grad(hero, 12)
+local mapLbl = lbl(hero, "取得中...", UDim2.new(1, -20, 1, 0), UDim2.fromOffset(10, 0), 13, Pal.void, Enum.Font.GothamBlack)
+task.spawn(function() local ok, info = pcall(function() return Market:GetProductInfo(game.PlaceId) end); mapLbl.Text = ok and info.Name or game.Name end)
+local statRow = new("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 44), LayoutOrder = 0}, pHome)
+local function tile(i, cap)
+	local f = box(statRow, UDim2.new(1/3, -4, 1, 0), UDim2.new((i-1)/3, (i-1)*2, 0, 0), Pal.panel, 8)
+	lbl(f, cap, UDim2.new(1, -8, 0, 12), UDim2.fromOffset(6, 4), 8, Pal.muted, Enum.Font.GothamBold)
+	return lbl(f, "--", UDim2.new(1, -8, 0, 20), UDim2.fromOffset(6, 17), 15, Pal.ink, Enum.Font.GothamBlack)
+end
+local fpsLbl, pingLbl, plrLbl = tile(1, "FPS"), tile(2, "PING"), tile(3, "PLAYERS")
+addBtn(pHome, "⚡ 便利一括ON（爆速+LineESP+羽輪）", function() for k, v in pairs(DEFAULT) do cfg[k] = v end; cfg.walkSpeedOn = true; cfg.walkSpeed = 64; cfg.triggerBot = true; cfg.triggerShowBtn = true; cfg.espIncludeTeammates = true; cfg.espBox = true; cfg.espLines = true; cfg.espShowNames = true; tbLockedUntilReload = false; reloadUntil = 0; buildWingsAndHalo(); refreshUI() end)
+addBtn(pHome, "🔄 リロード完了扱いにする（TB再開）", resetReloadNow)
+
+local function syncSpeedNow()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	enforceWalkSpeed(hum, root)
+end
+
+addToggle(pMove, "歩く速度変更（強制維持）", "walkSpeedOn", syncSpeedNow)
+addGauge(pMove, "歩く速度ゲージ", "walkSpeed", 16, 300, 4, "", syncSpeedNow)
+addToggle(pMove, "物理速度ブースト補完", "walkVelBoost", syncSpeedNow)
+addToggle(pMove, "自分回転", "selfSpin")
+addGauge(pMove, "自分回転ゲージ", "selfSpinSpeed", 60, 7200, 60, "°/s")
+addToggle(pMove, "自分：虹色の羽", "rainbowWings")
+addToggle(pMove, "自分：丸い天使の輪", "angelHalo")
+addToggle(pMove, "足元：虹色リング", "groundRing")
+addToggle(pMove, "キル時：虹色バースト", "killBurst")
+addGauge(pMove, "羽ばたきゲージ", "wingFlapSpeed", 1.0, 25.0, 0.5, "")
+
+addToggle(pCross, "クロスヘア表示", "on"); addToggle(pCross, "照準回転", "spin"); addGauge(pCross, "照準回転ゲージ", "spinSpeed", 15, 3600, 30, "°/s")
+addCycle(pCross, "形", "style", STYLES)
+local colorNames = {}; for _, c in ipairs(COLORS) do table.insert(colorNames, c[1]) end
+addCycle(pCross, "周囲の色", "auraColor", colorNames); addCycle(pCross, "色", "color", colorNames)
+addToggle(pCross, "中央は白固定", "centerWhite"); addToggle(pCross, "中央の薄い円", "circle"); addGauge(pCross, "円の大きさ", "circleSize", 30, 500, 10, "px")
+addGauge(pCross, "長さ", "size", 2, 120, 2, "px"); addGauge(pCross, "隙間", "gap", 0, 80, 1, "px"); addGauge(pCross, "太さ", "thick", 1, 16, 1, "px"); addGauge(pCross, "濃さ", "opacity", 20, 100, 10, "%")
+addToggle(pCross, "呼吸アニメ", "pulse"); addToggle(pCross, "黒フチ", "outline"); addToggle(pCross, "中央ドット", "dot"); addToggle(pCross, "元の照準を消す", "hideGame")
+if canHook then addToggle(pCross, "タップしても中央に撃つ", "centerShot") end
+
+addToggle(pCombat, "円内サイレント", "silentAim"); addGauge(pCombat, "サイレント距離", "silentMaxDist", 50, 2000, 50, "m")
+addToggle(pCombat, "トリガーボット（常時ON）", "triggerBot", nil, true)
+addToggle(pCombat, "TBボタン表示（常時ON）", "triggerShowBtn", nil, true)
+addToggle(pCombat, "壁チェック（OFFで円内即反応）", "silentWallCheck")
+addToggle(pCombat, "味方にも撃つ", "teamKill")
+addGauge(pCombat, "発射間隔", "triggerDelay", 0.03, 1.0, 0.03, "s")
+addToggle(pCombat, "一定数撃ったらリロード待機", "reloadGuard"); addToggle(pCombat, "リロード後TB自動再開", "autoResumeTB")
+addGauge(pCombat, "リロード待ち時間", "reloadCooldown", 0.5, 6.0, 0.1, "s")
+addGauge(pCombat, "弾倉発射数", "burstBeforeReload", 1, 60, 1, "発")
+addBtn(pCombat, "🔄 リロード完了扱いにする", resetReloadNow)
+
+addToggle(pEsp, "虹色ESP（壁貫通）", "espRainbow", nil, true)
+addToggle(pEsp, "味方もESP表示（全員）", "espIncludeTeammates", nil, true)
+addToggle(pEsp, "壁貫通の囲い（Highlight）", "espBox", nil, true)
+addToggle(pEsp, "接続線（Beam）", "espLines", nil, true)
+addToggle(pEsp, "名前・距離表示", "espShowNames", nil, true)
+addToggle(pEsp, "追従虹色弾道線", "tracer"); addGauge(pEsp, "ESP距離", "espMaxDist", 500, 10000, 500, "m"); addGauge(pEsp, "近接警告", "alertDist", 10, 300, 10, "m")
+
+addToggle(pSkin, "自分：マイクラスキン", "mcSkinSelf", function() mcAppliedChars[player.Character] = nil; syncMinecraftSkins() end)
+addToggle(pSkin, "敵/全員：マイクラスキン", "mcSkinOthers", function() for _, p in ipairs(Players:GetPlayers()) do if p.Character then mcAppliedChars[p.Character] = nil end end; syncMinecraftSkins() end)
+local mcNames = {}; for _, p in ipairs(MC_PALETTES) do table.insert(mcNames, p.name) end
+addCycle(pSkin, "MCスキン柄", "mcPalette", mcNames, function() for _, p in ipairs(Players:GetPlayers()) do if p.Character then mcAppliedChars[p.Character] = nil end end; syncMinecraftSkins() end)
+addToggle(pSkin, "踊りながら移動", "danceMove"); addGauge(pSkin, "踊り速度", "danceSpeed", 0.5, 5.0, 0.1, "x"); addBtn(pSkin, "💃 エモート発動", triggerEmoteBurst)
+
+addGauge(pVis, "視点FOV", "fovBoost", 65, 120, 1, ""); addToggle(pVis, "影・ライティング強化", "shadowBoost", updateShader); addToggle(pVis, "キル演出", "killEffect")
+addToggle(pShader, "シェーダー", "shader", updateShader)
+local shdNames = {}; for _, s in ipairs(SHADERS) do table.insert(shdNames, s[1]) end
+addCycle(pShader, "画質", "shaderStyle", shdNames, function() cfg.shader = true; updateShader() end)
+
+local function applyUiScale() uiScale.Scale = baseFit * (cfg.uiScalePct / 100) end
+addGauge(pCfg, "UIサイズゲージ", "uiScalePct", 45, 150, 5, "%", applyUiScale)
+addBtn(pCfg, "初期設定に戻す", function() for k, v in pairs(DEFAULT) do cfg[k] = v end; cfg.triggerBot = true; cfg.triggerShowBtn = true; cfg.espIncludeTeammates = true; cfg.espBox = true; cfg.espLines = true; cfg.espShowNames = true; tbLockedUntilReload = false; reloadUntil = 0; buildWingsAndHalo(); applyUiScale(); refreshUI() end)
+addBtn(pCfg, "✕ スクリプト終了", function() if env.NeonCrosshairCleanup then env.NeonCrosshairCleanup() end end, true)
+
+refreshUI = function()
+	for _, f in ipairs(refreshers) do f() end
+	updateHide(); updateShader(); syncMinecraftSkins(); syncSpeedNow(); save()
+end
+
+---------------------------------------------------------------- ドラッグ・縮小・開閉
+local dockPill = new("TextButton", {
+	Text = "MATCHA MVS2", Visible = false, AutoButtonColor = false,
+	Size = UDim2.fromOffset(128, 32), Position = UDim2.new(0.5, -64, 0.06, 0),
+	BackgroundColor3 = Pal.panel, TextColor3 = Pal.ink, TextSize = 11, Font = Enum.Font.GothamBlack, ZIndex = 50,
+}, gui)
+corner(dockPill, UDim.new(1, 0)); grad(new("UIStroke", {Color = Pal.pure, Thickness = 1.4}, dockPill), 0)
+
+local function attachDrag(handle, target, onTap)
+	local dragInput, dragStart, startPos, dragged
+	connect(handle.InputBegan, function(i)
+		if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragInput, dragStart, startPos, dragged = i, i.Position, target.Position, false
+		end
+	end)
+	connect(UIS.InputChanged, function(i)
+		if not dragInput then return end
+		if i == dragInput or (dragInput.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement) then
+			local d = i.Position - dragStart
+			if d.Magnitude > 6 then dragged = true end
+			if dragged then target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end
+		end
+	end)
+	connect(UIS.InputEnded, function(i)
+		if not dragInput then return end
+		if i ~= dragInput and i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+		dragInput = nil; if not dragged and onTap then onTap() end
+	end)
+end
+attachDrag(topBar, rootHolder)
+attachDrag(dockPill, dockPill, function() rootHolder.Visible = true; dockPill.Visible = false end)
+attachDrag(tbBtn, tbBtn, function()
+	cfg.triggerBot = true
+	cfg.triggerShowBtn = true
+	if tbLockedUntilReload or os.clock() < reloadUntil then
+		resetReloadNow()
+	else
+		local tool = player.Character and player.Character:FindFirstChildOfClass("Tool")
+		fireToolOnce(tool)
+		refreshUI()
+	end
+end)
+
+connect(sizeBtn.Activated, function()
+	cfg.uiScalePct = (cfg.uiScalePct > 65) and 55 or 85
+	sizeBtn.Text = (cfg.uiScalePct > 65) and "小" or "大"
+	applyUiScale(); save()
+end)
+connect(hideBtn.Activated, function() rootHolder.Visible = false; dockPill.Visible = true end)
+local folded = false
+connect(foldBtn.Activated, function()
+	folded = not folded; foldBtn.Text = folded and "＋" or "－"
+	sideRail.Visible = not folded; meBox.Visible = not folded
+	for _, p in pairs(pages) do if p.Visible then p.Visible = not folded end end
+	rootHolder.Size = UDim2.fromOffset(WIN_W, folded and TOP_H or WIN_H)
+end)
+
+---------------------------------------------------------------- 毎フレーム描画＆クリーンアップ
+local angle, frameAcc, timeAcc = 0, 0, 0
+connect(RunService.RenderStepped, function(dt)
+	local cam = workspace.CurrentCamera
+	cfg.triggerBot = true; cfg.triggerShowBtn = true
+	holder.Visible = cfg.on; statusBadge.Visible = cfg.on; tbBtn.Visible = cfg.on
+	if not cam then return end
+	local t = os.clock()
+	updateESPFrame(t)
+
+	winGrad.Rotation = (winGrad.Rotation + dt * 55) % 360
+	frameAcc += 1; timeAcc += dt
+	if timeAcc >= 0.5 then
+		fpsLbl.Text = tostring(math.floor(frameAcc / timeAcc + 0.5)); frameAcc, timeAcc = 0, 0
+		plrLbl.Text = #Players:GetPlayers() .. "/" .. Players.MaxPlayers; clockLbl.Text = os.date("%H:%M")
+		local okP, ping = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+		pingLbl.Text = okP and tostring(math.floor(ping)) or "--"
+	end
+	if not cfg.on then return end
+
+	local char = player.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	shot.character = char; shot.inset = GuiService:GetGuiInset().Y; shot.active = cfg.centerShot and char ~= nil and tool ~= nil
+	local want = cfg.hideGame and char ~= nil and tool ~= nil
+	if want then if not mouseHidden then mouseWasEnabled = UIS.MouseIconEnabled end; mouseHidden = true; UIS.MouseIconEnabled = false
+	elseif mouseHidden then mouseHidden = false; UIS.MouseIconEnabled = mouseWasEnabled end
+
+	local wantFov = cfg.fovBoost or 80
+	if math.abs(cam.FieldOfView - wantFov) > 0.25 then cam.FieldOfView = wantFov end
+
+	local locked = cachedTargetPart and cachedTargetPart.Parent and cachedTargetPlayer
+	local remReload = math.max(0, reloadUntil - t)
+	local reloadingNow = cfg.reloadGuard and (tbLockedUntilReload or remReload > 0)
+	local firingNow = t < fireFlashUntil
+	local auraCol = COLORS[cfg.auraColor] and COLORS[cfg.auraColor][2] or Color3.fromHSV((t * 0.35) % 1, 0.9, 1)
+	local centerCol = cfg.centerWhite and Color3.new(1, 1, 1) or (COLORS[cfg.color] and COLORS[cfg.color][2] or auraCol)
+
+	local tbState = reloadingNow and string.format("RLD %.1fs", remReload) or (firingNow and "FIRE" or (locked and "LOCK" or "READY"))
+	local spdShow = cfg.walkSpeedOn and math.floor(cfg.walkSpeed or 48) or 16
+	statusBadge.Text = string.format("ESP: %d | SPD: %d | TB: %s", espCount, spdShow, tbState)
+	statusBadge.TextColor3 = reloadingNow and Color3.fromRGB(255, 190, 40) or (firingNow and Color3.fromRGB(255, 80, 120) or (locked and Color3.fromRGB(255, 60, 180) or auraCol))
+	badgeStroke.Color = auraCol
+
+	tbBtn.Text = "TB: ON\n" .. tbState
+	tbBtn.TextColor3 = reloadingNow and Color3.fromRGB(255, 200, 60) or (firingNow and Color3.fromRGB(255, 90, 120) or (locked and Color3.fromRGB(255, 90, 200) or Color3.fromRGB(132, 238, 128)))
+	tbStroke.Color = Color3.fromHSV((t * 0.65) % 1, 1, 1)
+
+	lens.Visible = cfg.circle; local circleDiam = cfg.circleSize
+	lens.Size = UDim2.fromOffset(circleDiam, circleDiam); lens.BackgroundTransparency = locked and 0.90 or 0.965
+	lensStroke.Color = locked and Color3.fromRGB(255, 190, 230) or Color3.new(1, 1, 1)
+	centerCore.Visible = cfg.circle; local coreDiam = math.max(14, math.floor(circleDiam * 0.34)); centerCore.Size = UDim2.fromOffset(coreDiam, coreDiam)
+
+	if cfg.spin then angle = (angle + dt * (cfg.spinSpeed or 360)) % 360 end
+	local gap = cfg.gap + (cfg.pulse and (math.sin(t * 3.5) + 1) * 0.9 or 0)
+	local style = STYLES[cfg.style] or STYLES[1]
+	local angles = style == "クロス" and {0, 90, 180, 270} or (style == "X" and {45, 135, 225, 315} or (style == "T字" and {0, 90, 180} or (style == "トライ" and {-90, 30, 150} or {})))
+	local alpha = 1 - cfg.opacity / 100
+
+	for i, arm in ipairs(arms) do
+		local a = angles[i]; arm.f.Visible = a ~= nil
+		if a then
+			a += angle; local r = math.rad(a); local d = gap + cfg.size / 2
+			arm.f.Position = UDim2.fromOffset(math.floor(math.cos(r) * d + 0.5), math.floor(math.sin(r) * d + 0.5))
+			arm.f.Size = UDim2.fromOffset(cfg.size, cfg.thick); arm.f.Rotation = a
+			arm.f.BackgroundColor3 = auraCol; arm.f.BackgroundTransparency = alpha; arm.s.Enabled = cfg.outline
+		end
+	end
+	local isRing = style == "サークル" or style == "ダイヤ"
+	ring.f.Visible = isRing; ringShadow.f.Visible = isRing and cfg.outline
+	if isRing then
+		local d = math.floor((gap + cfg.size / 2) * 2); local rad = style == "サークル" and UDim.new(1, 0) or UDim.new(0, 0)
+		ring.f.Size = UDim2.fromOffset(d, d); ringShadow.f.Size = UDim2.fromOffset(d - 2, d - 2)
+		ring.c.CornerRadius, ringShadow.c.CornerRadius = rad, rad; ring.f.Rotation, ringShadow.f.Rotation = style == "ダイヤ" and 45 + angle or 0, style == "ダイヤ" and 45 + angle or 0
+		ring.s.Color = auraCol; ring.s.Thickness = cfg.thick; ring.s.Transparency = alpha
+	end
+	local showDot = cfg.dot or style == "ドット"; dot.f.Visible = showDot
+	if showDot then
+		local d = style == "ドット" and math.max(4, math.floor(cfg.size / 2)) or cfg.thick + 1
+		dot.f.Size = UDim2.fromOffset(d, d); dot.f.BackgroundColor3 = centerCol; dot.f.BackgroundTransparency = alpha; dot.s.Enabled = cfg.outline
+	end
+end)
+
+local watched = setmetatable({}, {__mode = "k"})
+local function watchTool(tool)
+	if tool:IsA("Tool") and not watched[tool] then
+		watched[tool] = true
+		connect(tool.Activated, function() emitShotLines(tool) end)
+	end
+end
+local function watchCharacter(char)
+	connect(char.ChildAdded, watchTool)
+	for _, c in ipairs(char:GetChildren()) do watchTool(c) end
+	mcAppliedChars[char] = nil
+	local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+	if hum then
+		hookHumanoidSpeed(hum)
+		connect(char.ChildAdded, function(child)
+			if child:IsA("Humanoid") then hookHumanoidSpeed(child) end
+		end)
+	end
+	task.defer(syncMinecraftSkins)
+end
+if player.Character then watchCharacter(player.Character) end
+connect(player.CharacterAdded, watchCharacter)
+
+local function cleanup()
+	alive = false; restoreDanceJoints(); clearWingsAndHalo()
+	for _, p in ipairs(Players:GetPlayers()) do if p.Character then clearMinecraftSkin(p.Character) end end
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if hum then pcall(function() hum.WalkSpeed = 16 end) end
+	clearTracers(); clearESP(); clearShader(); shot.active = false; restoreGame()
+	for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
+	pcall(function() gui:Destroy() end)
+end
+env.NeonCrosshairCleanup = cleanup
+
+applyUiScale()
+switchTab("ホーム")
+refreshUI()
