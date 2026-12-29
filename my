@@ -1,4 +1,4 @@
--- 自分用（小型パネル・ID表示/ログ・ターゲット操作・Webhookなし）
+-- 自分用（小型パネル・移動ボタン・視点切替・ID表示/ログ・Webhookなし）
 local KEY = "change-me-1234" -- 友達用と同じにする
 
 local Players = game:GetService("Players")
@@ -12,9 +12,10 @@ if getgenv().BT_HOST_STOP then getgenv().BT_HOST_STOP() end
 
 local topic = ("bt_hub_" .. KEY):gsub("[^%w_%-]", ""):sub(1, 64)
 local running, on, ws = true, false, nil
-local devices = {} -- [userId] = {userId, display, user, placeId, placeName, jobId, since, lastSeen}
-local logs = {} -- {text, time}
+local devices = {}
+local logs = {}
 local selectedId = nil
+local spectating = false
 
 local function getGameName(placeId)
 	local ok, info = pcall(function()
@@ -73,6 +74,30 @@ local function fmtTime(sec)
 	return math.floor(sec / 60) .. "分" .. (sec % 60) .. "秒"
 end
 
+local function setSpectate(enable)
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	if enable and selectedId then
+		local target = Players:GetPlayerByUserId(selectedId)
+		local hum = target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			cam.CameraType = Enum.CameraType.Custom
+			cam.CameraSubject = hum
+			spectating = true
+			pushLog(("視点ON: ID:%d"):format(selectedId))
+			return
+		end
+		pushLog(("視点失敗: 同鯖にID:%dなし"):format(selectedId))
+	end
+	local myHum = me.Character and me.Character:FindFirstChildOfClass("Humanoid")
+	if myHum then
+		cam.CameraType = Enum.CameraType.Custom
+		cam.CameraSubject = myHum
+	end
+	spectating = false
+	pushLog("視点: 自分に戻す")
+end
+
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn = "BT_Host", false
 gui.Parent = gethui and gethui() or game:GetService("CoreGui")
@@ -88,12 +113,12 @@ local function make(class, parent, props)
 end
 
 local BLUE, DARK, GRAY = Color3.fromRGB(0, 130, 255), Color3.fromRGB(15, 18, 28), Color3.fromRGB(45, 50, 65)
-local W, H = 236, 418
+local W, H = 240, 472
 local frame = make("Frame", gui, {Size = UDim2.fromOffset(W, H), Position = UDim2.new(0, 10, 0.5, -H / 2), BackgroundColor3 = DARK, Active = true})
 make("UIStroke", frame, {Color = BLUE, Thickness = 1.5})
 
 local header = make("Frame", frame, {Size = UDim2.new(1, -12, 0, 26), Position = UDim2.fromOffset(6, 5), BackgroundColor3 = Color3.fromRGB(24, 30, 46)})
-local title = make("TextLabel", header, {Size = UDim2.new(1, -34, 1, 0), Position = UDim2.fromOffset(6, 0), BackgroundTransparency = 1, Text = "BT (0)", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left})
+local title = make("TextLabel", header, {Size = UDim2.new(1, -34, 1, 0), Position = UDim2.fromOffset(6, 0), BackgroundTransparency = 1, Text = "BT (0)", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left})
 local minBtn = make("TextButton", header, {Size = UDim2.fromOffset(24, 20), Position = UDim2.new(1, -27, 0.5, -10), BackgroundColor3 = GRAY, Text = "−", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 14})
 
 local body = make("Frame", frame, {Size = UDim2.new(1, 0, 1, -34), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1})
@@ -102,31 +127,20 @@ local function btn(parent, x, y, w, h, str, color, size)
 	return make("TextButton", parent, {Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(x, y), BackgroundColor3 = color, Text = str, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = size or 10})
 end
 
-local btBtn = btn(body, 6, 0, 96, 25, "BT: OFF", GRAY, 11)
-local tpBtn = btn(body, 106, 0, 44, 25, "TP", GRAY, 10)
-local clrBtn = btn(body, 154, 0, 36, 25, "選択解除", Color3.fromRGB(55, 65, 85), 9)
-local kickAllBtn = btn(body, 194, 0, 36, 25, "全切", Color3.fromRGB(120, 35, 35), 10)
+local btBtn = btn(body, 6, 0, 82, 24, "BT: OFF", GRAY, 10)
+local tpBtn = btn(body, 92, 0, 38, 24, "TP", GRAY, 10)
+local camBtn = btn(body, 134, 0, 50, 24, "視点", Color3.fromRGB(45, 95, 140), 10)
+local kickAllBtn = btn(body, 188, 0, 46, 24, "全切", Color3.fromRGB(120, 35, 35), 10)
 
-local pranks = {
-	{"爆発", 6, 29, 54, Color3.fromRGB(170, 45, 15), "explode"},
-	{"衝撃波", 64, 29, 54, Color3.fromRGB(25, 115, 150), "shock"},
-	{"視点ズレ", 122, 29, 54, Color3.fromRGB(130, 55, 35), "tilt"},
-	{"反転", 180, 29, 50, Color3.fromRGB(95, 35, 120), "flip"},
-	{"ラグ", 6, 57, 54, Color3.fromRGB(60, 60, 90), "lag"},
-	{"バグ", 64, 57, 54, Color3.fromRGB(80, 20, 90), "glitch"},
-	{"フラッシュ", 122, 57, 54, Color3.fromRGB(165, 145, 25), "flash"},
-	{"揺れ", 180, 57, 50, Color3.fromRGB(40, 110, 120), "shake"},
-	{"FOV", 6, 85, 44, Color3.fromRGB(110, 50, 120), "fov"},
-	{"怖い", 54, 85, 44, Color3.fromRGB(90, 20, 20), "scary"},
-	{"面白い", 102, 85, 44, Color3.fromRGB(140, 100, 15), "funny"},
-	{"コンボ", 150, 85, 40, Color3.fromRGB(190, 75, 20), "combo"},
-	{"乱", 194, 85, 36, Color3.fromRGB(0, 105, 105), "random"},
+-- 移動ボタン（前/後/左/右/上/下）
+local moveDefs = {
+	{"前", 6, 28, 36, {0, 0, -6}},
+	{"後", 45, 28, 36, {0, 0, 6}},
+	{"左", 84, 28, 36, {-6, 0, 0}},
+	{"右", 123, 28, 36, {6, 0, 0}},
+	{"上", 162, 28, 34, {0, 6, 0}},
+	{"下", 199, 28, 35, {0, -6, 0}},
 }
-
-local SCARY_MSGS = {"うしろ…見た？", "さっきの音、聞こえた？", "...こっち見てる"}
-local FUNNY_MSGS = {"あ…なんか変なことになってる", "おっと？", "バグった？w"}
-local ALL_KINDS = {"explode", "shock", "tilt", "flip", "lag", "glitch", "flash", "shake", "fov", "scary", "funny"}
-local lastPrankAt = 0
 
 local function sendEffect(payload)
 	if not on then return end
@@ -135,12 +149,41 @@ local function sendEffect(payload)
 	sendTopic(payload)
 end
 
+for _, m in ipairs(moveDefs) do
+	local b = btn(body, m[2], m[3], m[4], 22, m[1], Color3.fromRGB(35, 75, 120), 10)
+	b.Activated:Connect(function()
+		if not on then return end
+		sendEffect({t = "move", d = m[5]})
+	end)
+end
+
+local pranks = {
+	{"爆発", 6, 54, 54, Color3.fromRGB(170, 45, 15), "explode"},
+	{"衝撃波", 64, 54, 54, Color3.fromRGB(25, 115, 150), "shock"},
+	{"視点ズレ", 122, 54, 54, Color3.fromRGB(130, 55, 35), "tilt"},
+	{"反転", 180, 54, 54, Color3.fromRGB(95, 35, 120), "flip"},
+	{"ラグ", 6, 80, 54, Color3.fromRGB(60, 60, 90), "lag"},
+	{"バグ", 64, 80, 54, Color3.fromRGB(80, 20, 90), "glitch"},
+	{"フラッシュ", 122, 80, 54, Color3.fromRGB(165, 145, 25), "flash"},
+	{"揺れ", 180, 80, 54, Color3.fromRGB(40, 110, 120), "shake"},
+	{"FOV", 6, 106, 44, Color3.fromRGB(110, 50, 120), "fov"},
+	{"怖い", 54, 106, 44, Color3.fromRGB(90, 20, 20), "scary"},
+	{"面白い", 102, 106, 44, Color3.fromRGB(140, 100, 15), "funny"},
+	{"コンボ", 150, 106, 44, Color3.fromRGB(190, 75, 20), "combo"},
+	{"乱", 198, 106, 36, Color3.fromRGB(0, 105, 105), "random"},
+}
+
+local SCARY_MSGS = {"うしろ…見た？", "さっきの音、聞こえた？", "...こっち見てる"}
+local FUNNY_MSGS = {"あ…なんか変なことになってる", "おっと？", "バグった？w"}
+local ALL_KINDS = {"explode", "shock", "tilt", "flip", "lag", "glitch", "flash", "shake", "fov", "scary", "funny"}
+local lastPrankAt = 0
+
 for _, p in ipairs(pranks) do
-	local b = btn(body, p[2], p[3], p[4], 23, p[1], p[5], 9)
+	local b = btn(body, p[2], p[3], p[4], 22, p[1], p[5], 9)
 	b.Activated:Connect(function()
 		if not on then return end
 		local now = os.clock()
-		if now - lastPrankAt < 0.4 then return end
+		if now - lastPrankAt < 0.35 then return end
 		lastPrankAt = now
 
 		local kind = p[6]
@@ -163,8 +206,8 @@ for _, p in ipairs(pranks) do
 end
 
 local list = make("ScrollingFrame", body, {
-	Size = UDim2.new(1, -12, 0, 180),
-	Position = UDim2.fromOffset(6, 113),
+	Size = UDim2.new(1, -12, 0, 196),
+	Position = UDim2.fromOffset(6, 134),
 	BackgroundColor3 = Color3.fromRGB(25, 30, 45),
 	AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	CanvasSize = UDim2.new(),
@@ -173,14 +216,14 @@ local list = make("ScrollingFrame", body, {
 make("UIListLayout", list, {Padding = UDim.new(0, 3)})
 
 local logBox = make("ScrollingFrame", body, {
-	Size = UDim2.new(1, -12, 1, -304),
-	Position = UDim2.fromOffset(6, 298),
+	Size = UDim2.new(1, -12, 1, -342),
+	Position = UDim2.fromOffset(6, 336),
 	BackgroundColor3 = Color3.fromRGB(12, 15, 24),
 	AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	CanvasSize = UDim2.new(),
 	ScrollBarThickness = 2,
 })
-local logLayout = make("UIListLayout", logBox, {Padding = UDim.new(0, 2)})
+make("UIListLayout", logBox, {Padding = UDim.new(0, 2)})
 
 local function countDevices()
 	local n = 0
@@ -208,6 +251,8 @@ end
 
 local function refresh()
 	title.Text = selectedId and ("BT (%d) [ID:%s]"):format(countDevices(), tostring(selectedId)) or ("BT (%d)"):format(countDevices())
+	camBtn.BackgroundColor3 = spectating and Color3.fromRGB(220, 130, 20) or Color3.fromRGB(45, 95, 140)
+	camBtn.Text = spectating and "視点OFF" or "視点"
 	for _, c in ipairs(list:GetChildren()) do
 		if c:IsA("Frame") then c:Destroy() end
 	end
@@ -220,6 +265,7 @@ local function refresh()
 		make("TextLabel", selBtn, {Size = UDim2.new(1, -4, 0, 34), Position = UDim2.fromOffset(4, 18), BackgroundTransparency = 1, Text = string.format("%s%s / %s", sameJob and "[同]" or "[別]", dev.placeName, fmtTime(dev.since)), TextColor3 = Color3.fromRGB(165, 210, 255), Font = Enum.Font.Gotham, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true})
 		selBtn.Activated:Connect(function()
 			selectedId = (selectedId == userId) and nil or userId
+			if spectating and not selectedId then setSpectate(false) end
 			refresh()
 		end)
 
@@ -234,7 +280,10 @@ local function refresh()
 		kickBtn.Activated:Connect(function()
 			if on then sendTopic({t = "kick", id = userId, jobId = dev.jobId}) end
 			devices[userId] = nil
-			if selectedId == userId then selectedId = nil end
+			if selectedId == userId then
+				selectedId = nil
+				setSpectate(false)
+			end
 			pushLog(("切: %s (ID:%d)"):format(dev.display, userId))
 			refresh()
 			refreshLogs()
@@ -242,9 +291,10 @@ local function refresh()
 	end
 end
 
-clrBtn.Activated:Connect(function()
-	selectedId = nil
+camBtn.Activated:Connect(function()
+	setSpectate(not spectating)
 	refresh()
+	refreshLogs()
 end)
 
 local collapsed = false
@@ -298,6 +348,7 @@ kickAllBtn.Activated:Connect(function()
 			end
 		end
 		selectedId = nil
+		setSpectate(false)
 	end
 	refresh()
 end)
@@ -306,7 +357,10 @@ local c3 = Players.PlayerRemoving:Connect(function(p)
 	if devices[p.UserId] then
 		pushLog(("退出: %s (ID:%d)"):format(devices[p.UserId].display, p.UserId))
 		devices[p.UserId] = nil
-		if selectedId == p.UserId then selectedId = nil end
+		if selectedId == p.UserId then
+			selectedId = nil
+			setSpectate(false)
+		end
 		refresh()
 		refreshLogs()
 	end
@@ -353,7 +407,10 @@ local function onMessage(raw)
 			pushLog(("OFF: ID:%d"):format(data.id))
 		end
 		devices[data.id] = nil
-		if selectedId == data.id then selectedId = nil end
+		if selectedId == data.id then
+			selectedId = nil
+			setSpectate(false)
+		end
 		refresh()
 		refreshLogs()
 	end
@@ -368,7 +425,10 @@ task.spawn(function()
 			if now - (dev.lastSeen or now) > 45 then
 				pushLog(("TIMEOUT: %s (ID:%d)"):format(dev.display, uid))
 				devices[uid] = nil
-				if selectedId == uid then selectedId = nil end
+				if selectedId == uid then
+					selectedId = nil
+					setSpectate(false)
+				end
 				changed = true
 			end
 		end
@@ -381,6 +441,7 @@ end)
 
 getgenv().BT_HOST_STOP = function()
 	running = false
+	setSpectate(false)
 	c1:Disconnect() c2:Disconnect() c3:Disconnect()
 	if ws then pcall(function() ws:Close() end) end
 	gui:Destroy()
