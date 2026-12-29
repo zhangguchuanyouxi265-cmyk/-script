@@ -1,5 +1,6 @@
--- 自分用（四角形小型パネル・右下3ボタン・ID表示/ログ・Webhookなし）
+-- 自分用（スキン/ID表示・個別/全員キック・音楽送信・四角形UI＋右下3ボタン）
 local KEY = "change-me-1234" -- 友達用と同じにする
+local DEFAULT_MUSIC_ID = "1846068961" -- 再生したいrbxassetid数字
 
 local Players = game:GetService("Players")
 local Http = game:GetService("HttpService")
@@ -18,6 +19,7 @@ local logs = {}
 local selectedId = nil
 local spectating = false
 local gameNameCache = {}
+local thumbCache = {}
 
 local function getGameName(placeId)
 	placeId = tonumber(placeId) or game.PlaceId
@@ -28,6 +30,21 @@ local function getGameName(placeId)
 	local name = (ok and info and info.Name) or ("PlaceId:" .. tostring(placeId))
 	gameNameCache[placeId] = name
 	return name
+end
+
+local function getThumb(userId)
+	userId = tonumber(userId)
+	if not userId then return "rbxasset://textures/ui/GuiImagePlaceholder.png" end
+	if thumbCache[userId] then return thumbCache[userId] end
+	local url = "rbxasset://textures/ui/GuiImagePlaceholder.png"
+	local ok, content = pcall(function()
+		return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+	end)
+	if ok and content then
+		url = content
+		thumbCache[userId] = url
+	end
+	return url
 end
 
 local function buildJoinCode(placeId, jobId)
@@ -152,22 +169,23 @@ local function sendEffect(payload)
 	sendTopic(payload)
 end
 
+local musicPlaying = false
 local actions = {
-	{"前", 6, 24, 32, {t = "move", d = {0, 0, -6}}, Color3.fromRGB(35, 75, 120)},
-	{"後", 40, 24, 32, {t = "move", d = {0, 0, 6}}, Color3.fromRGB(35, 75, 120)},
-	{"左", 74, 24, 32, {t = "move", d = {-6, 0, 0}}, Color3.fromRGB(35, 75, 120)},
-	{"右", 108, 24, 32, {t = "move", d = {6, 0, 0}}, Color3.fromRGB(35, 75, 120)},
-	{"爆発", 142, 24, 36, {t = "prank", kind = "explode"}, Color3.fromRGB(170, 45, 15)},
-	{"衝撃", 180, 24, 34, {t = "prank", kind = "shock"}, Color3.fromRGB(25, 115, 150)},
-	{"乱", 216, 24, 34, {t = "prank", kind = "random"}, Color3.fromRGB(0, 105, 105)},
+	{"前", 6, 24, 30, {t = "move", d = {0, 0, -6}}, Color3.fromRGB(35, 75, 120)},
+	{"後", 38, 24, 30, {t = "move", d = {0, 0, 6}}, Color3.fromRGB(35, 75, 120)},
+	{"左", 70, 24, 30, {t = "move", d = {-6, 0, 0}}, Color3.fromRGB(35, 75, 120)},
+	{"右", 102, 24, 30, {t = "move", d = {6, 0, 0}}, Color3.fromRGB(35, 75, 120)},
+	{"爆発", 134, 24, 36, {t = "prank", kind = "explode"}, Color3.fromRGB(170, 45, 15)},
+	{"衝撃", 172, 24, 36, {t = "prank", kind = "shock"}, Color3.fromRGB(25, 115, 150)},
+	{"曲", 210, 24, 40, "music", Color3.fromRGB(40, 120, 90)},
 
-	{"ズレ", 6, 48, 36, {t = "prank", kind = "tilt"}, Color3.fromRGB(130, 55, 35)},
-	{"反転", 44, 48, 36, {t = "prank", kind = "flip"}, Color3.fromRGB(95, 35, 120)},
-	{"ラグ", 82, 48, 34, {t = "prank", kind = "lag"}, Color3.fromRGB(60, 60, 90)},
-	{"バグ", 118, 48, 34, {t = "prank", kind = "glitch"}, Color3.fromRGB(80, 20, 90)},
-	{"揺れ", 154, 48, 34, {t = "prank", kind = "shake"}, Color3.fromRGB(40, 110, 120)},
-	{"怖", 190, 48, 28, {t = "prank", kind = "scary", text = "うしろ…見た？"}, Color3.fromRGB(90, 20, 20)},
-	{"コン", 220, 48, 30, "combo", Color3.fromRGB(190, 75, 20)},
+	{"ズレ", 6, 48, 34, {t = "prank", kind = "tilt"}, Color3.fromRGB(130, 55, 35)},
+	{"反転", 42, 48, 34, {t = "prank", kind = "flip"}, Color3.fromRGB(95, 35, 120)},
+	{"ラグ", 78, 48, 34, {t = "prank", kind = "lag"}, Color3.fromRGB(60, 60, 90)},
+	{"バグ", 114, 48, 34, {t = "prank", kind = "glitch"}, Color3.fromRGB(80, 20, 90)},
+	{"揺れ", 150, 48, 34, {t = "prank", kind = "shake"}, Color3.fromRGB(40, 110, 120)},
+	{"乱", 186, 48, 30, {t = "prank", kind = "random"}, Color3.fromRGB(0, 105, 105)},
+	{"コン", 218, 48, 32, "combo", Color3.fromRGB(190, 75, 20)},
 }
 
 local lastPrankAt = 0
@@ -177,7 +195,12 @@ for _, a in ipairs(actions) do
 		local now = os.clock()
 		if now - lastPrankAt < 0.25 then return end
 		lastPrankAt = now
-		if a[5] == "combo" then
+		if a[5] == "music" then
+			musicPlaying = not musicPlaying
+			b.Text = musicPlaying and "停止" or "曲"
+			sendEffect({t = "music", action = musicPlaying and "play" or "stop", soundId = DEFAULT_MUSIC_ID})
+			pushLog(musicPlaying and "曲再生送信" or "曲停止送信")
+		elseif a[5] == "combo" then
 			sendEffect({t = "prank", kind = "explode"})
 			task.delay(0.35, function() if on then sendEffect({t = "prank", kind = "shock"}) end end)
 		else
@@ -282,10 +305,18 @@ local function refresh()
 	for userId, dev in pairs(devices) do
 		local sameJob = (dev.jobId == game.JobId)
 		local isSel = (selectedId == userId)
-		local row = make("Frame", list, {Size = UDim2.new(1, -4, 0, 44), BackgroundColor3 = isSel and Color3.fromRGB(25, 70, 120) or (sameJob and GRAY or Color3.fromRGB(35, 42, 62))}, 4)
-		local selBtn = make("TextButton", row, {Size = UDim2.new(1, -78, 1, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false}, 0)
-		make("TextLabel", selBtn, {Size = UDim2.new(1, -4, 0, 15), Position = UDim2.fromOffset(4, 2), BackgroundTransparency = 1, Text = string.format("%s (ID:%d)", dev.display, dev.userId), TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, 0)
-		make("TextLabel", selBtn, {Size = UDim2.new(1, -4, 0, 24), Position = UDim2.fromOffset(4, 18), BackgroundTransparency = 1, Text = string.format("%s%s %s", sameJob and "[同]" or "[別]", dev.placeName, fmtTime(dev.since)), TextColor3 = Color3.fromRGB(165, 210, 255), Font = Enum.Font.Gotham, TextSize = 8, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true}, 0)
+		local row = make("Frame", list, {Size = UDim2.new(1, -4, 0, 46), BackgroundColor3 = isSel and Color3.fromRGB(25, 70, 120) or (sameJob and GRAY or Color3.fromRGB(35, 42, 62))}, 4)
+
+		local avatar = Instance.new("ImageLabel", row)
+		avatar.Size = UDim2.fromOffset(36, 36)
+		avatar.Position = UDim2.new(0, 4, 0.5, -18)
+		avatar.BackgroundColor3 = Color3.fromRGB(20, 24, 36)
+		avatar.Image = getThumb(userId)
+		Instance.new("UICorner", avatar).CornerRadius = UDim.new(1, 0)
+
+		local selBtn = make("TextButton", row, {Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(44, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false}, 0)
+		make("TextLabel", selBtn, {Size = UDim2.new(1, -4, 0, 16), Position = UDim2.fromOffset(2, 2), BackgroundTransparency = 1, Text = string.format("%s (ID:%d)", dev.display, dev.userId), TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, 0)
+		make("TextLabel", selBtn, {Size = UDim2.new(1, -4, 0, 24), Position = UDim2.fromOffset(2, 18), BackgroundTransparency = 1, Text = string.format("%s%s %s", sameJob and "[同]" or "[別]", dev.placeName, fmtTime(dev.since)), TextColor3 = Color3.fromRGB(165, 210, 255), Font = Enum.Font.Gotham, TextSize = 8, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true}, 0)
 		selBtn.Activated:Connect(function()
 			selectedId = (selectedId == userId) and nil or userId
 			if spectating and not selectedId then setSpectate(false) end
@@ -357,12 +388,16 @@ end)
 
 kickAllBtn.Activated:Connect(function()
 	if on then
+		sendTopic({t = "kick_all", jobId = game.JobId})
 		for userId, dev in pairs(devices) do
-			if dev.jobId == game.JobId then sendTopic({t = "kick", id = userId, jobId = dev.jobId}); devices[userId] = nil end
+			if dev.jobId == game.JobId then
+				devices[userId] = nil
+				pushLog(("全切: %s (ID:%d)"):format(dev.display, userId))
+			end
 		end
 		selectedId = nil; setSpectate(false)
 	end
-	refresh()
+	refresh(); refreshLogs()
 end)
 
 local c3 = Players.PlayerRemoving:Connect(function(p)
@@ -394,6 +429,7 @@ local function onMessage(raw)
 			placeId = placeId, placeName = placeName, jobId = jobId,
 			since = (devices[uid] and devices[uid].since) or os.time(), lastSeen = os.time(),
 		}
+		task.spawn(function() getThumb(uid); refresh() end)
 		if isNew then beep(9064772446); pushLog(("ON: %s (ID:%d)"):format(display, uid)) end
 		refresh(); refreshLogs()
 	elseif data.t == "leave" then
