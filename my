@@ -1,10 +1,11 @@
--- 自分用（四角形小型パネル・下部モバイル3ボタン・ID表示/ログ・Webhookなし）
+-- 自分用（四角形小型パネル・右下3ボタン・ID表示/ログ・Webhookなし）
 local KEY = "change-me-1234" -- 友達用と同じにする
 
 local Players = game:GetService("Players")
 local Http = game:GetService("HttpService")
 local UIS = game:GetService("UserInputService")
 local Marketplace = game:GetService("MarketplaceService")
+local Debris = game:GetService("Debris")
 local me = Players.LocalPlayer
 local req = request or http_request or (syn and syn.request)
 
@@ -16,12 +17,17 @@ local devices = {}
 local logs = {}
 local selectedId = nil
 local spectating = false
+local gameNameCache = {}
 
 local function getGameName(placeId)
+	placeId = tonumber(placeId) or game.PlaceId
+	if gameNameCache[placeId] then return gameNameCache[placeId] end
 	local ok, info = pcall(function()
 		return Marketplace:GetProductInfoAsync(placeId)
 	end)
-	return (ok and info and info.Name) or ("PlaceId: " .. tostring(placeId))
+	local name = (ok and info and info.Name) or ("PlaceId:" .. tostring(placeId))
+	gameNameCache[placeId] = name
+	return name
 end
 
 local function buildJoinCode(placeId, jobId)
@@ -43,33 +49,37 @@ end
 
 local function pushLog(msg)
 	table.insert(logs, 1, {text = os.date("%H:%M:%S ") .. msg})
-	if #logs > 20 then table.remove(logs) end
+	if #logs > 30 then table.remove(logs) end
 end
 
 local function sendTopic(payload)
-	if not req then return end
+	if not req then
+		pushLog("ERR: request未対応")
+		return
+	end
 	task.spawn(function()
-		pcall(req, {
+		local ok = pcall(req, {
 			Url = "https://ntfy.sh/" .. topic,
 			Method = "POST",
 			Headers = {["Content-Type"] = "application/json"},
 			Body = Http:JSONEncode(payload),
 		})
+		if not ok then pushLog("ERR: 送信失敗") end
 	end)
 end
 
 local function beep(id, pitch)
 	task.spawn(function()
 		local s = Instance.new("Sound")
-		s.SoundId, s.Volume, s.PlaybackSpeed = "rbxassetid://" .. id, 0.6, pitch or 1
+		s.SoundId, s.Volume, s.PlaybackSpeed = "rbxassetid://" .. id, 0.5, pitch or 1
 		s.Parent = workspace
 		s:Play()
-		game:GetService("Debris"):AddItem(s, 3)
+		Debris:AddItem(s, 3)
 	end)
 end
 
 local function fmtTime(sec)
-	sec = math.max(0, os.time() - sec)
+	sec = math.max(0, os.time() - (sec or os.time()))
 	if sec < 60 then return sec .. "秒" end
 	return math.floor(sec / 60) .. "分" .. (sec % 60) .. "秒"
 end
@@ -84,10 +94,10 @@ local function setSpectate(enable)
 			cam.CameraType = Enum.CameraType.Custom
 			cam.CameraSubject = hum
 			spectating = true
-			pushLog(("視点ON: ID:%d"):format(selectedId))
+			pushLog(("視点ON: %s (ID:%d)"):format(target.DisplayName, selectedId))
 			return
 		end
-		pushLog(("視点失敗: 同鯖にID:%dなし"):format(selectedId))
+		pushLog(("視点不可: 同鯖にID:%dなし"):format(selectedId))
 	end
 	local myHum = me.Character and me.Character:FindFirstChildOfClass("Humanoid")
 	if myHum then
@@ -126,7 +136,6 @@ local function btn(parent, x, y, w, h, str, color, size)
 	return make("TextButton", parent, {Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(x, y), BackgroundColor3 = color, Text = str, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = size or 9}, 5)
 end
 
--- 上段：接続・TP・視点・全切
 local btBtn = btn(body, 6, 0, 74, 21, "BT: OFF", GRAY, 10)
 local tpBtn = btn(body, 83, 0, 36, 21, "TP", GRAY, 9)
 local camBtn = btn(body, 122, 0, 46, 21, "視点", Color3.fromRGB(45, 95, 140), 9)
@@ -134,13 +143,15 @@ local kickAllBtn = btn(body, 171, 0, 40, 21, "全切", Color3.fromRGB(120, 35, 3
 local tabBtn = btn(body, 214, 0, 36, 21, "ログ", Color3.fromRGB(55, 65, 85), 9)
 
 local function sendEffect(payload)
-	if not on then return end
+	if not on then
+		pushLog("OFF中: BT: ONにして")
+		return
+	end
 	payload.jobId = game.JobId
 	if selectedId then payload.targetId = selectedId end
 	sendTopic(payload)
 end
 
--- 中段：移動＆演出（四角形に詰めた2行）
 local actions = {
 	{"前", 6, 24, 32, {t = "move", d = {0, 0, -6}}, Color3.fromRGB(35, 75, 120)},
 	{"後", 40, 24, 32, {t = "move", d = {0, 0, 6}}, Color3.fromRGB(35, 75, 120)},
@@ -163,9 +174,8 @@ local lastPrankAt = 0
 for _, a in ipairs(actions) do
 	local b = btn(body, a[2], a[3], a[4], 21, a[1], a[6], 9)
 	b.Activated:Connect(function()
-		if not on then return end
 		local now = os.clock()
-		if now - lastPrankAt < 0.3 then return end
+		if now - lastPrankAt < 0.25 then return end
 		lastPrankAt = now
 		if a[5] == "combo" then
 			sendEffect({t = "prank", kind = "explode"})
@@ -176,7 +186,6 @@ for _, a in ipairs(actions) do
 	end)
 end
 
--- 下段：リスト / ログ切替
 local list = make("ScrollingFrame", body, {
 	Size = UDim2.new(1, -12, 1, -76),
 	Position = UDim2.fromOffset(6, 72),
@@ -205,7 +214,7 @@ tabBtn.Activated:Connect(function()
 	tabBtn.Text = showLog and "一覧" or "ログ"
 end)
 
--- 写真右下のモバイル3ボタン配置を再現した分離パッド（上下＋クイック操作）[span_2](start_span)[span_2](end_span)
+-- 右下モバイル3ボタン（↑ / ↓ / OP）
 local pad = Instance.new("Frame", gui)
 pad.Size = UDim2.fromOffset(148, 128)
 pad.AnchorPoint = Vector2.new(1, 1)
@@ -224,9 +233,7 @@ local function circleBtn(x, y, size, label, bg, alpha)
 	b.TextSize = math.floor(size * 0.34)
 	Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
 	local st = Instance.new("UIStroke", b)
-	st.Color = Color3.new(1, 1, 1)
-	st.Transparency = 0.65
-	st.Thickness = 1.2
+	st.Color, st.Transparency, st.Thickness = Color3.new(1, 1, 1), 0.65, 1.2
 	return b
 end
 
@@ -234,14 +241,9 @@ local upPad = circleBtn(84, 56, 62, "↑", Color3.fromRGB(30, 35, 45), 0.35)
 local downPad = circleBtn(12, 66, 54, "↓", Color3.fromRGB(30, 35, 45), 0.4)
 local opPad = circleBtn(98, 2, 44, "OP", Color3.fromRGB(0, 130, 255), 0.35)
 
-upPad.Activated:Connect(function()
-	if on then sendEffect({t = "move", d = {0, 8, 0}}) end
-end)
-downPad.Activated:Connect(function()
-	if on then sendEffect({t = "move", d = {0, -8, 0}}) end
-end)
+upPad.Activated:Connect(function() sendEffect({t = "move", d = {0, 8, 0}}) end)
+downPad.Activated:Connect(function() sendEffect({t = "move", d = {0, -8, 0}}) end)
 opPad.Activated:Connect(function()
-	if not on then return end
 	sendEffect({t = "prank", kind = "explode"})
 	task.delay(0.3, function() if on then sendEffect({t = "prank", kind = "shock"}) end end)
 end)
@@ -339,12 +341,18 @@ btBtn.Activated:Connect(function()
 	btBtn.Text = on and "BT: ON" or "BT: OFF"
 	btBtn.BackgroundColor3 = on and BLUE or GRAY
 	tpBtn.BackgroundColor3 = on and BLUE or GRAY
-	if on then sendTopic({t = "search", hostId = me.UserId, jobId = game.JobId}) end
+	if on then
+		pushLog("BT: ON (探索送信)")
+		sendTopic({t = "search", hostId = me.UserId, jobId = game.JobId})
+	else
+		pushLog("BT: OFF")
+		if spectating then setSpectate(false) end
+	end
 end)
 
 tpBtn.Activated:Connect(function()
 	local root = me.Character and me.Character:FindFirstChild("HumanoidRootPart")
-	if on and root then sendEffect({t = "tp", cf = {root.CFrame:GetComponents()}}); beep(9113734922) end
+	if root then sendEffect({t = "tp", cf = {root.CFrame:GetComponents()}}); beep(9113734922) end
 end)
 
 kickAllBtn.Activated:Connect(function()
@@ -372,27 +380,28 @@ local function onMessage(raw)
 		return outer.event == "message" and Http:JSONDecode(outer.message)
 	end)
 	if not ok or type(data) ~= "table" or not on then return end
-	if not data.id or data.id == me.UserId then return end
+	local uid = tonumber(data.id)
+	if not uid or uid == me.UserId then return end
 
 	if data.t == "join" then
-		local isNew = not devices[data.id]
+		local isNew = not devices[uid]
 		local placeId = tonumber(data.placeId) or game.PlaceId
 		local jobId = tostring(data.jobId or "")
 		local placeName = data.placeName or getGameName(placeId)
-		local display = data.display or ("User_" .. tostring(data.id))
-		devices[data.id] = {
-			userId = data.id, display = display, user = data.username or tostring(data.id),
+		local display = data.display or ("User_" .. tostring(uid))
+		devices[uid] = {
+			userId = uid, display = display, user = data.username or tostring(uid),
 			placeId = placeId, placeName = placeName, jobId = jobId,
-			since = (devices[data.id] and devices[data.id].since) or os.time(), lastSeen = os.time(),
+			since = (devices[uid] and devices[uid].since) or os.time(), lastSeen = os.time(),
 		}
-		if isNew then beep(9064772446); pushLog(("ON: %s (ID:%d) [%s]"):format(display, data.id, placeName)) end
+		if isNew then beep(9064772446); pushLog(("ON: %s (ID:%d)"):format(display, uid)) end
 		refresh(); refreshLogs()
 	elseif data.t == "leave" then
-		local prev = devices[data.id]
-		if prev then beep(9064772446, 0.7); pushLog(("OFF: %s (ID:%d)"):format(prev.display, data.id))
-		else pushLog(("OFF: ID:%d"):format(data.id)) end
-		devices[data.id] = nil
-		if selectedId == data.id then selectedId = nil; setSpectate(false) end
+		local prev = devices[uid]
+		if prev then beep(9064772446, 0.7); pushLog(("OFF: %s (ID:%d)"):format(prev.display, uid))
+		else pushLog(("OFF: ID:%d"):format(uid)) end
+		devices[uid] = nil
+		if selectedId == uid then selectedId = nil; setSpectate(false) end
 		refresh(); refreshLogs()
 	end
 end
