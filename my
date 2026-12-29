@@ -1,0 +1,311 @@
+-- 自分用（パネルのみ・Webhookなし）
+local KEY = "change-me-1234" -- 友達用と同じにする
+
+local Players = game:GetService("Players")
+local Http = game:GetService("HttpService")
+local UIS = game:GetService("UserInputService")
+local Marketplace = game:GetService("MarketplaceService")
+local me = Players.LocalPlayer
+local req = request or http_request or (syn and syn.request)
+
+if getgenv().BT_HOST_STOP then getgenv().BT_HOST_STOP() end
+
+local topic = ("bt_hub_" .. KEY):gsub("[^%w_%-]", ""):sub(1, 64)
+local running, on, ws = true, false, nil
+local devices = {}
+
+local function getGameName(placeId)
+	local ok, info = pcall(function()
+		return Marketplace:GetProductInfoAsync(placeId)
+	end)
+	return (ok and info and info.Name) or ("PlaceId: " .. tostring(placeId))
+end
+
+local function buildJoinCode(placeId, jobId)
+	return string.format(
+		'game:GetService("TeleportService"):TeleportToPlaceInstance(%d, "%s", game:GetService("Players").LocalPlayer)',
+		tonumber(placeId) or game.PlaceId,
+		tostring(jobId or "")
+	)
+end
+
+local function copyText(txt)
+	local clip = setclipboard or toclipboard or set_clipboard
+	if clip then
+		pcall(clip, txt)
+		return true
+	end
+	return false
+end
+
+local function sendTopic(payload)
+	if not req then return end
+	task.spawn(function()
+		pcall(req, {
+			Url = "https://ntfy.sh/" .. topic,
+			Method = "POST",
+			Headers = {["Content-Type"] = "application/json"},
+			Body = Http:JSONEncode(payload),
+		})
+	end)
+end
+
+local function beep(id, pitch)
+	task.spawn(function()
+		local s = Instance.new("Sound")
+		s.SoundId, s.Volume, s.PlaybackSpeed = "rbxassetid://" .. id, 0.6, pitch or 1
+		s.Parent = workspace
+		s:Play()
+		game:GetService("Debris"):AddItem(s, 3)
+	end)
+end
+
+local function fmtTime(sec)
+	sec = math.max(0, os.time() - sec)
+	if sec < 60 then return sec .. "秒" end
+	return math.floor(sec / 60) .. "分" .. (sec % 60) .. "秒"
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn = "BT_Host", false
+gui.Parent = gethui and gethui() or game:GetService("CoreGui")
+
+local function make(class, parent, props)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	if class ~= "UIStroke" and class ~= "UIListLayout" and class ~= "UICorner" then
+		Instance.new("UICorner", o).CornerRadius = UDim.new(0, 8)
+	end
+	return o
+end
+
+local BLUE, DARK, GRAY = Color3.fromRGB(0, 130, 255), Color3.fromRGB(15, 18, 28), Color3.fromRGB(45, 50, 65)
+local frame = make("Frame", gui, {Size = UDim2.fromOffset(264, 486), Position = UDim2.new(0, 16, 0.5, -243), BackgroundColor3 = DARK, Active = true})
+make("UIStroke", frame, {Color = BLUE, Thickness = 2})
+
+local header = make("Frame", frame, {Size = UDim2.new(1, -16, 0, 30), Position = UDim2.fromOffset(8, 6), BackgroundColor3 = Color3.fromRGB(24, 30, 46)})
+local title = make("TextLabel", header, {Size = UDim2.new(1, -42, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1, Text = "Bluetooth（0台）", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left})
+local minBtn = make("TextButton", header, {Size = UDim2.fromOffset(30, 24), Position = UDim2.new(1, -34, 0.5, -12), BackgroundColor3 = GRAY, Text = "−", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 16})
+
+local body = make("Frame", frame, {Size = UDim2.new(1, 0, 1, -40), Position = UDim2.fromOffset(0, 40), BackgroundTransparency = 1})
+
+local function btn(parent, x, y, w, h, str, color, size)
+	return make("TextButton", parent, {Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(x, y), BackgroundColor3 = color, Text = str, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = size or 13})
+end
+
+local btBtn = btn(body, 8, 2, 248, 34, "Bluetooth：オフ", GRAY, 14)
+local tpBtn = btn(body, 8, 42, 122, 32, "TP（同鯖呼ぶ）", GRAY, 12)
+local kickAllBtn = btn(body, 136, 42, 120, 32, "同鯖全員切断", Color3.fromRGB(120, 35, 35), 12)
+
+local pranks = {
+	{"怖い", 8, 82, 60, Color3.fromRGB(90, 20, 20), "scary"},
+	{"面白い", 72, 82, 60, Color3.fromRGB(150, 110, 10), "funny"},
+	{"ラグ", 136, 82, 60, Color3.fromRGB(60, 60, 90), "lag"},
+	{"バグ", 200, 82, 56, Color3.fromRGB(80, 20, 90), "glitch"},
+	{"フラッシュ", 8, 120, 80, Color3.fromRGB(180, 160, 30), "flash"},
+	{"画面揺れ", 92, 120, 80, Color3.fromRGB(40, 110, 120), "shake"},
+	{"FOVパルス", 176, 120, 80, Color3.fromRGB(110, 50, 120), "fov"},
+}
+
+local SCARY_MSGS = {"うしろ…見た？", "さっきの音、聞こえた？", "...こっち見てる"}
+local FUNNY_MSGS = {"あ…なんか変なことになってる", "おっと？", "バグった？w"}
+
+local function sendToSameJob(payload)
+	if not on then return end
+	payload.jobId = game.JobId
+	sendTopic(payload)
+end
+
+for _, p in ipairs(pranks) do
+	local b = btn(body, p[2], p[3], p[4], 32, p[1], p[5], 12)
+	b.Activated:Connect(function()
+		if not on then return end
+		local kind = p[6]
+		if kind == "scary" then
+			sendToSameJob({t = "prank", kind = "scary", text = SCARY_MSGS[math.random(#SCARY_MSGS)]})
+		elseif kind == "funny" then
+			sendToSameJob({t = "prank", kind = "funny", text = FUNNY_MSGS[math.random(#FUNNY_MSGS)]})
+		else
+			sendToSameJob({t = "prank", kind = kind})
+		end
+	end)
+end
+
+local list = make("ScrollingFrame", body, {
+	Size = UDim2.new(1, -16, 1, -166),
+	Position = UDim2.fromOffset(8, 160),
+	BackgroundColor3 = Color3.fromRGB(25, 30, 45),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	CanvasSize = UDim2.new(),
+	ScrollBarThickness = 4,
+})
+make("UIListLayout", list, {Padding = UDim.new(0, 4)})
+
+local function countDevices()
+	local n = 0
+	for _ in pairs(devices) do n += 1 end
+	return n
+end
+
+local function refresh()
+	title.Text = ("Bluetooth（%d台）"):format(countDevices())
+	for _, c in ipairs(list:GetChildren()) do
+		if c:IsA("Frame") then c:Destroy() end
+	end
+	for userId, dev in pairs(devices) do
+		local sameJob = (dev.jobId == game.JobId)
+		local row = make("Frame", list, {Size = UDim2.new(1, -6, 0, 62), BackgroundColor3 = sameJob and GRAY or Color3.fromRGB(35, 42, 62)})
+		make("TextLabel", row, {Size = UDim2.new(1, -124, 0, 20), Position = UDim2.fromOffset(6, 3), BackgroundTransparency = 1, Text = string.format("%s (@%s)", dev.display, dev.user), TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left})
+		make("TextLabel", row, {Size = UDim2.new(1, -124, 0, 34), Position = UDim2.fromOffset(6, 23), BackgroundTransparency = 1, Text = string.format("%s%s / %s", sameJob and "[同鯖] " or "[別鯖] ", dev.placeName, fmtTime(dev.since)), TextColor3 = Color3.fromRGB(165, 210, 255), Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true})
+
+		local copyBtn = make("TextButton", row, {Size = UDim2.fromOffset(54, 26), Position = UDim2.new(1, -116, 0.5, -13), BackgroundColor3 = Color3.fromRGB(30, 110, 180), Text = "コード", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11})
+		copyBtn.Activated:Connect(function()
+			local ok = copyText(buildJoinCode(dev.placeId, dev.jobId))
+			copyBtn.Text = ok and "完了" or "不可"
+			task.delay(1, function() if copyBtn.Parent then copyBtn.Text = "コード" end end)
+		end)
+
+		local kickBtn = make("TextButton", row, {Size = UDim2.fromOffset(52, 26), Position = UDim2.new(1, -58, 0.5, -13), BackgroundColor3 = Color3.fromRGB(200, 40, 40), Text = "切断", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11})
+		kickBtn.Activated:Connect(function()
+			if on then sendTopic({t = "kick", id = userId, jobId = dev.jobId}) end
+			devices[userId] = nil
+			refresh()
+		end)
+	end
+end
+
+local collapsed = false
+minBtn.Activated:Connect(function()
+	collapsed = not collapsed
+	body.Visible = not collapsed
+	minBtn.Text = collapsed and "+" or "−"
+	frame.Size = collapsed and UDim2.fromOffset(264, 42) or UDim2.fromOffset(264, 486)
+end)
+
+local dragging, startPos, startFrame
+header.InputBegan:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging, startPos, startFrame = i, i.Position, frame.Position
+	end
+end)
+local c1 = UIS.InputChanged:Connect(function(i)
+	if dragging and (i == dragging or i.UserInputType == Enum.UserInputType.MouseMovement) then
+		local d = i.Position - startPos
+		frame.Position = UDim2.new(startFrame.X.Scale, startFrame.X.Offset + d.X, startFrame.Y.Scale, startFrame.Y.Offset + d.Y)
+	end
+end)
+local c2 = UIS.InputEnded:Connect(function(i)
+	if i == dragging or i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = nil end
+end)
+
+btBtn.Activated:Connect(function()
+	on = not on
+	btBtn.Text = on and "Bluetooth：オン" or "Bluetooth：オフ"
+	btBtn.BackgroundColor3 = on and BLUE or GRAY
+	tpBtn.BackgroundColor3 = on and BLUE or GRAY
+	if on then
+		sendTopic({t = "search", hostId = me.UserId, jobId = game.JobId})
+	end
+end)
+
+tpBtn.Activated:Connect(function()
+	local root = me.Character and me.Character:FindFirstChild("HumanoidRootPart")
+	if on and root then
+		sendToSameJob({t = "tp", cf = {root.CFrame:GetComponents()}})
+		beep(9113734922)
+	end
+end)
+
+kickAllBtn.Activated:Connect(function()
+	if on then
+		for userId, dev in pairs(devices) do
+			if dev.jobId == game.JobId then
+				sendTopic({t = "kick", id = userId, jobId = dev.jobId})
+				devices[userId] = nil
+			end
+		end
+	end
+	refresh()
+end)
+
+local c3 = Players.PlayerRemoving:Connect(function(p)
+	if devices[p.UserId] then
+		devices[p.UserId] = nil
+		refresh()
+	end
+end)
+
+local function onMessage(raw)
+	local ok, data = pcall(function()
+		local outer = Http:JSONDecode(raw)
+		return outer.event == "message" and Http:JSONDecode(outer.message)
+	end)
+	if not ok or type(data) ~= "table" or not on then return end
+	if not data.id or data.id == me.UserId then return end
+
+	if data.t == "join" then
+		local isNew = not devices[data.id]
+		local placeId = tonumber(data.placeId) or game.PlaceId
+		local jobId = tostring(data.jobId or "")
+		local placeName = data.placeName or getGameName(placeId)
+		local display = data.display or ("User_" .. tostring(data.id))
+		local user = data.username or tostring(data.id)
+
+		devices[data.id] = {
+			userId = data.id,
+			display = display,
+			user = user,
+			placeId = placeId,
+			placeName = placeName,
+			jobId = jobId,
+			since = (devices[data.id] and devices[data.id].since) or os.time(),
+			lastSeen = os.time(),
+		}
+		if isNew then beep(9064772446) end
+		refresh()
+	elseif data.t == "leave" then
+		if devices[data.id] then beep(9064772446, 0.7) end
+		devices[data.id] = nil
+		refresh()
+	end
+end
+
+task.spawn(function()
+	while running do
+		task.wait(10)
+		local changed = false
+		local now = os.time()
+		for uid, dev in pairs(devices) do
+			if now - (dev.lastSeen or now) > 45 then
+				devices[uid] = nil
+				changed = true
+			end
+		end
+		if changed or next(devices) then refresh() end
+	end
+end)
+
+getgenv().BT_HOST_STOP = function()
+	running = false
+	c1:Disconnect() c2:Disconnect() c3:Disconnect()
+	if ws then pcall(function() ws:Close() end) end
+	gui:Destroy()
+end
+
+task.spawn(function()
+	while running do
+		local ok, sock = pcall(WebSocket.connect, "wss://ntfy.sh/" .. topic .. "/ws")
+		if ok and sock then
+			ws = sock
+			local closed = false
+			sock.OnMessage:Connect(onMessage)
+			sock.OnClose:Connect(function() closed = true end)
+			if on then sendTopic({t = "search", hostId = me.UserId, jobId = game.JobId}) end
+			while running and not closed do task.wait(1) end
+		else
+			title.Text = "再試行中..."
+		end
+		if running then task.wait(5) end
+	end
+end)
