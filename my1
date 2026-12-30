@@ -1,0 +1,271 @@
+-- 自分用（パネル）
+local KEY = "change-me-1234" -- 友達用と同じにする
+
+local Players = game:GetService("Players")
+local Http = game:GetService("HttpService")
+local UIS = game:GetService("UserInputService")
+local me = Players.LocalPlayer
+local req = request or http_request
+
+if getgenv().BT_HOST_STOP then getgenv().BT_HOST_STOP() end
+
+local topic = ("bt_" .. KEY .. "_" .. game.JobId:gsub("-", "")):sub(1, 64)
+local running, on, ws = true, false, nil
+local devices = {}
+
+local function send(data)
+	task.spawn(function()
+		pcall(req, {Url = "https://ntfy.sh/" .. topic, Method = "POST", Body = Http:JSONEncode(data)})
+	end)
+end
+
+local function beep(id, pitch)
+	task.spawn(function()
+		local s = Instance.new("Sound")
+		s.SoundId, s.Volume, s.PlaybackSpeed = "rbxassetid://" .. id, 0.6, pitch or 1
+		s.Parent = workspace
+		s:Play()
+		game:GetService("Debris"):AddItem(s, 3)
+	end)
+end
+
+local function fmtTime(sec)
+	sec = os.time() - sec
+	if sec < 60 then return sec .. "秒" end
+	return math.floor(sec / 60) .. "分" .. (sec % 60) .. "秒"
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn = "BT_Host", false
+gui.Parent = gethui and gethui() or game:GetService("CoreGui")
+
+local function make(class, parent, props)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	if class ~= "UIStroke" and class ~= "UIListLayout" and class ~= "UICorner" then
+		Instance.new("UICorner", o).CornerRadius = UDim.new(0, 10)
+	end
+	return o
+end
+
+local BLUE, DARK, GRAY = Color3.fromRGB(0, 130, 255), Color3.fromRGB(15, 18, 28), Color3.fromRGB(45, 50, 65)
+
+local frame = make("Frame", gui, {Size = UDim2.fromOffset(260, 520), Position = UDim2.new(0, 20, 0.5, -260), BackgroundColor3 = DARK, Active = true})
+make("UIStroke", frame, {Color = BLUE, Thickness = 2})
+
+local function text(class, y, h, str, color)
+	return make(class, frame, {Size = UDim2.new(1, -20, 0, h), Position = UDim2.fromOffset(10, y), BackgroundColor3 = color, Text = str, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 16})
+end
+
+local title = text("TextLabel", 8, 28, "Bluetooth（0台）", DARK)
+local btBtn = text("TextButton", 42, 38, "Bluetooth：オフ", GRAY)
+local tpBtn = text("TextButton", 86, 38, "TP（ここに呼ぶ）", GRAY)
+
+local function bulkBtn(x, y, w, str, color)
+	return make("TextButton", frame, {Size = UDim2.fromOffset(w, 32), Position = UDim2.fromOffset(x, y), BackgroundColor3 = color, Text = str, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 12})
+end
+local kickAllBtn = bulkBtn(10, 130, 80, "全員キック", Color3.fromRGB(150, 30, 30))
+local respawnAllBtn = bulkBtn(96, 130, 80, "全員リスポーン", Color3.fromRGB(30, 100, 150))
+local prankAllBtn = bulkBtn(182, 130, 68, "全員エフェクト", Color3.fromRGB(80, 30, 120))
+
+local function prankBtn(x, y, w, str, color)
+	return make("TextButton", frame, {Size = UDim2.fromOffset(w, 34), Position = UDim2.fromOffset(x, y), BackgroundColor3 = color, Text = str, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 13})
+end
+local scaryBtn = prankBtn(10, 168, 68, "怖い", Color3.fromRGB(90, 20, 20))
+local funnyBtn = prankBtn(86, 168, 68, "面白い", Color3.fromRGB(150, 110, 10))
+local lagBtn = prankBtn(162, 168, 68, "ラグ演出", Color3.fromRGB(60, 60, 90))
+local glitchBtn = prankBtn(10, 206, 68, "バグ演出", Color3.fromRGB(80, 20, 90))
+local randomBtn = prankBtn(86, 206, 68, "ランダム", Color3.fromRGB(0, 110, 110))
+local haloBtn = prankBtn(162, 206, 68, "天使の輪", Color3.fromRGB(200, 180, 60))
+
+local SCARY_MSGS = {"うしろ…見た？", "さっきの音、聞こえた？", "...こっち見てる"}
+local FUNNY_MSGS = {"あ…なんか変なことになってる", "おっと？", "バグった？w"}
+local PRANK_KINDS = {"scary", "funny", "lag", "glitch", "halo"}
+
+local function doPrank(kind, targetId)
+	if kind == "scary" then
+		send({t = "prank", kind = "scary", text = SCARY_MSGS[math.random(#SCARY_MSGS)], id = targetId})
+	elseif kind == "funny" then
+		send({t = "prank", kind = "funny", text = FUNNY_MSGS[math.random(#FUNNY_MSGS)], id = targetId})
+	else
+		send({t = "prank", kind = kind, id = targetId})
+	end
+end
+
+local selectedId = nil
+
+local function pickTarget()
+	if selectedId and devices[selectedId] then return selectedId end
+	for id in pairs(devices) do return id end
+	return nil
+end
+
+scaryBtn.Activated:Connect(function() local id = pickTarget(); if on and id then doPrank("scary", id) end end)
+funnyBtn.Activated:Connect(function() local id = pickTarget(); if on and id then doPrank("funny", id) end end)
+lagBtn.Activated:Connect(function() local id = pickTarget(); if on and id then doPrank("lag", id) end end)
+glitchBtn.Activated:Connect(function() local id = pickTarget(); if on and id then doPrank("glitch", id) end end)
+randomBtn.Activated:Connect(function() local id = pickTarget(); if on and id then doPrank(PRANK_KINDS[math.random(#PRANK_KINDS)], id) end end)
+haloBtn.Activated:Connect(function() local id = pickTarget(); if on and id then doPrank("halo", id) end end)
+
+prankAllBtn.Activated:Connect(function()
+	if not (on and next(devices)) then return end
+	local kind = PRANK_KINDS[math.random(#PRANK_KINDS)]
+	for id in pairs(devices) do
+		doPrank(kind, id)
+	end
+end)
+
+local list = make("ScrollingFrame", frame, {Size = UDim2.new(1, -20, 1, -286), Position = UDim2.fromOffset(10, 248), BackgroundColor3 = Color3.fromRGB(25, 30, 45), AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ScrollBarThickness = 4})
+make("UIListLayout", list, {Padding = UDim.new(0, 4)})
+
+local function count()
+	local n = 0
+	for _ in pairs(devices) do n += 1 end
+	return n
+end
+
+local function refresh()
+	title.Text = ("Bluetooth（%d台）"):format(count())
+	for _, c in ipairs(list:GetChildren()) do
+		if c:IsA("Frame") then c:Destroy() end
+	end
+	for userId, dev in pairs(devices) do
+		local row = make("Frame", list, {Size = UDim2.new(1, -6, 0, 78), BackgroundColor3 = GRAY})
+		local sel = make("TextButton", row, {Size = UDim2.new(1, -6, 0, 26), Position = UDim2.fromOffset(3, 2), BackgroundTransparency = 1, Text = dev.name, TextColor3 = selectedId == userId and BLUE or Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left})
+		sel.Activated:Connect(function()
+			selectedId = userId
+			refresh()
+		end)
+		make("TextLabel", row, {Size = UDim2.new(1, -6, 0, 14), Position = UDim2.fromOffset(3, 28), BackgroundTransparency = 1, Text = "接続中：" .. fmtTime(dev.since), TextColor3 = Color3.fromRGB(150, 200, 255), Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left})
+
+		local kick = make("TextButton", row, {Size = UDim2.fromOffset(52, 24), Position = UDim2.fromOffset(3, 46), BackgroundColor3 = Color3.fromRGB(180, 40, 40), Text = "キック", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11})
+		local resp = make("TextButton", row, {Size = UDim2.fromOffset(64, 24), Position = UDim2.fromOffset(60, 46), BackgroundColor3 = Color3.fromRGB(40, 110, 170), Text = "リスポーン", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11})
+		local fx = make("TextButton", row, {Size = UDim2.fromOffset(80, 24), Position = UDim2.fromOffset(130, 46), BackgroundColor3 = Color3.fromRGB(90, 40, 130), Text = "エフェクト", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11})
+
+		kick.Activated:Connect(function()
+			if on then send({t = "kick", id = userId}) end
+			devices[userId] = nil
+			if selectedId == userId then selectedId = nil end
+			refresh()
+		end)
+		resp.Activated:Connect(function()
+			if on then send({t = "respawn", id = userId}) end
+		end)
+		fx.Activated:Connect(function()
+			if on then doPrank(PRANK_KINDS[math.random(#PRANK_KINDS)], userId) end
+		end)
+	end
+end
+
+task.spawn(function()
+	while running do
+		task.wait(10)
+		if next(devices) then refresh() end
+	end
+end)
+
+local dragging, startPos, startFrame
+title.InputBegan:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging, startPos, startFrame = i, i.Position, frame.Position
+	end
+end)
+local c1 = UIS.InputChanged:Connect(function(i)
+	if dragging and (i == dragging or i.UserInputType == Enum.UserInputType.MouseMovement) then
+		local d = i.Position - startPos
+		frame.Position = UDim2.new(startFrame.X.Scale, startFrame.X.Offset + d.X, startFrame.Y.Scale, startFrame.Y.Offset + d.Y)
+	end
+end)
+local c2 = UIS.InputEnded:Connect(function(i)
+	if i == dragging or i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = nil end
+end)
+
+btBtn.Activated:Connect(function()
+	on = not on
+	btBtn.Text = on and "Bluetooth：オン" or "Bluetooth：オフ"
+	btBtn.BackgroundColor3 = on and BLUE or GRAY
+	tpBtn.BackgroundColor3 = on and BLUE or GRAY
+	if on then send({t = "search"}) end
+end)
+
+tpBtn.Activated:Connect(function()
+	local root = me.Character and me.Character:FindFirstChild("HumanoidRootPart")
+	if on and root and next(devices) then
+		send({t = "tp", cf = {root.CFrame:GetComponents()}})
+		beep(9113734922)
+	end
+end)
+
+kickAllBtn.Activated:Connect(function()
+	if on then
+		for userId in pairs(devices) do
+			send({t = "kick", id = userId})
+		end
+	end
+	devices = {}
+	selectedId = nil
+	refresh()
+end)
+
+respawnAllBtn.Activated:Connect(function()
+	if on then
+		for userId in pairs(devices) do
+			send({t = "respawn", id = userId})
+		end
+	end
+end)
+
+local c3 = Players.PlayerRemoving:Connect(function(p)
+	if devices[p.UserId] then
+		devices[p.UserId] = nil
+		if selectedId == p.UserId then selectedId = nil end
+		refresh()
+	end
+end)
+
+local function onMessage(raw)
+	local ok, data = pcall(function()
+		local outer = Http:JSONDecode(raw)
+		return outer.event == "message" and Http:JSONDecode(outer.message)
+	end)
+	if not ok or type(data) ~= "table" or not on then return end
+	local p = data.id and Players:GetPlayerByUserId(data.id)
+	if not p then return end
+	if data.t == "join" then
+		if not devices[p.UserId] then
+			beep(9064772446)
+		end
+		devices[p.UserId] = {name = p.DisplayName .. " (@" .. p.Name .. ")\nID: " .. p.UserId, since = os.time()}
+	elseif data.t == "leave" then
+		if devices[p.UserId] then beep(9064772446, 0.7) end
+		devices[p.UserId] = nil
+		if selectedId == p.UserId then selectedId = nil end
+	end
+	refresh()
+end
+
+getgenv().BT_HOST_STOP = function()
+	running = false
+	c1:Disconnect() c2:Disconnect() c3:Disconnect()
+	if ws then pcall(function() ws:Close() end) end
+	gui:Destroy()
+end
+
+task.spawn(function()
+	while running do
+		local ok, sock = pcall(WebSocket.connect, "wss://ntfy.sh/" .. topic .. "/ws")
+		if ok and sock then
+			ws = sock
+			local closed = false
+			sock.OnMessage:Connect(onMessage)
+			sock.OnClose:Connect(function() closed = true end)
+			title.Text = "Bluetooth"
+			if on then send({t = "search"}) end
+			while running and not closed do task.wait(1) end
+		else
+			title.Text = "通信エラー・再試行中"
+		end
+		if running then task.wait(5) end
+	end
+end)
